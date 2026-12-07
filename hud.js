@@ -1,8 +1,93 @@
 // hud.js
 import { WEAPONS, GAME_CONFIG } from './config.js';
+import { distToSegment } from './utils.js';
 // FIX: "mouse" wurde zum Import hinzugefügt!
 import { keyMap, mouse } from './input.js'; 
 import { getAmmo, getIsReloading, getReloadProgress, getCurrentSpread, getBarrelPosition } from './projectiles.js';
+import { isInVision } from './vision.js';
+
+function getInteractionPrompt(player, state, interactables, hackZones, shield) {
+    if (state.isDead || state.isPlanting || player.grapple.state !== 'idle') return null;
+
+    const formatKey = (action, fallback) => {
+        const raw = (keyMap[action] && keyMap[action].length > 0) ? keyMap[action][0] : fallback;
+        return raw === ' ' ? 'SPC' : raw.toUpperCase();
+    };
+    const keyStr = formatKey('interact', 'e');
+
+    // 1. Türen
+    if (state.doors) {
+        let bestDist = 50;
+        let bestDoor = null;
+        for (const id in state.doors) {
+            const d = state.doors[id];
+            if (d.currentAngle === undefined) continue;
+            const endX = d.x + Math.cos(d.currentAngle) * d.width;
+            const endY = d.y + Math.sin(d.currentAngle) * d.width;
+            const dist = distToSegment(player.x, player.y, d.x, d.y, endX, endY);
+            if (dist < bestDist) { bestDist = dist; bestDoor = d; }
+        }
+        if (bestDoor) {
+            return bestDoor.isLocked
+                ? { text: "LOCKED", color: "#888888" }
+                : { text: `[${keyStr}] ${bestDoor.isOpen ? 'CLOSE' : 'OPEN'} DOOR`, color: "#fd1a00" };
+        }
+    }
+
+    // 2. C4 Plant / Defuse (Sabotage)
+    if (state.roomMode === 'sabotage' && state.match && state.match.state === 'playing' && player.z === 0 && hackZones) {
+        let inZone = -1;
+        for (let i = 0; i < hackZones.length; i++) {
+            const z = hackZones[i];
+            if (player.x >= z.x && player.x <= z.x + z.width && player.y >= z.y && player.y <= z.y + z.height) {
+                inZone = i;
+                break;
+            }
+        }
+        if (inZone !== -1) {
+            const isAttacker = state.myTeam === 'red';
+            const isDefender = state.myTeam === 'blue';
+            if (isAttacker && !state.match.isSabotageActive && state.match.bomb && state.match.bomb.carrierId === state.myId) {
+                return { text: `HOLD [${keyStr}] PLANT C4`, color: "#f1c40f" };
+            }
+            if (isDefender && state.match.isSabotageActive && state.match.activeZoneIndex === inZone) {
+                return { text: `HOLD [${keyStr}] DEFUSE C4`, color: "#3498db" };
+            }
+        }
+    }
+
+    // 3. Interactables (Hacks)
+    if (interactables) {
+        let bestItem = null;
+        let bestDist = Infinity;
+        for (const item of interactables) {
+            const dist = Math.hypot(player.y - item.y, player.x - item.x);
+            if (dist < item.radius + 40 && dist < bestDist) { bestDist = dist; bestItem = item; }
+        }
+        if (bestItem) {
+            return { text: `[${keyStr}] ${bestItem.label}`, color: bestItem.color || "#fd1a00" };
+        }
+    }
+
+    // 4. Ziplines
+    if (state.zipLines) {
+        for (const zip of state.zipLines) {
+            if (distToSegment(player.x, player.y, zip.startX, zip.startY, zip.endX, zip.endY) < 50) {
+                return { text: `[${keyStr}] ZIPLINE`, color: "#f39c12" };
+            }
+        }
+    }
+
+    // 5. Aufgestelltes Schild aufheben
+    if (player.loadout.system === 'shield' && shield.isDeployed && !shield.isToggling && !shield.isBroken) {
+        if (Math.hypot(shield.centerX - player.x, shield.centerY - player.y) <= 100) {
+            const sysStr = formatKey('system', 'f');
+            return { text: `[${sysStr}] PICKUP SHIELD`, color: "#f1c40f" };
+        }
+    }
+
+    return null;
+}
 
 export function drawHUD(ctx, canvas, player, state, mouse, camera, hitmarkers, damageIndicators, interactables, hackZones, shield) {
     
@@ -191,65 +276,135 @@ export function drawHUD(ctx, canvas, player, state, mouse, camera, hitmarkers, d
     }
 
     // ==========================================
-    // 5. OBEN MITTE: ORIGINAL MATCH INFO
+    // 5. OBEN MITTE: TACTICAL MATCH INFO (WCU-STYLE)
     // ==========================================
     if (['tdm', 'knockout', 'sabotage'].includes(state.roomMode) && state.match && state.match.state !== 'ended') {
-        const match = state.match; 
-        ctx.textAlign = "center"; ctx.font = "32px 'VT323', monospace"; 
-        ctx.fillStyle = "rgba(10, 15, 20, 0.8)"; ctx.fillRect(canvas.width / 2 - 150, 10, 300, 50); 
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.2)"; ctx.lineWidth = 2; ctx.strokeRect(canvas.width / 2 - 150, 10, 300, 50);
-        
-        ctx.fillStyle = "#3498db"; ctx.fillText(`BLU ${match.scoreBlue}`, canvas.width / 2 - 80, 45); 
-        ctx.fillStyle = "#e74c3c"; ctx.fillText(`${match.scoreRed} RED`, canvas.width / 2 + 80, 45);
-        
-        if (match.state === 'waiting') { 
-            ctx.fillStyle = "#f1c40f"; ctx.font = "24px 'VT323', monospace"; 
-            ctx.fillText(`WARMUP: HOST MUST TYPE /START`, canvas.width / 2, 80);
-        } else if (match.state === 'starting') {
-            ctx.fillStyle = "#f1c40f"; ctx.font = "32px 'VT323', monospace"; ctx.fillText(`STARTING...`, canvas.width / 2, 45);
+        const match = state.match;
+        const boxW = 340;
+        const boxH = 48;
+        const boxX = canvas.width / 2 - boxW / 2;
+        const boxY = 14;
+
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        // Haupt-Container
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = "rgba(253, 26, 0, 0.35)";
+        ctx.fillStyle = "rgba(10, 0, 0, 0.85)";
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.strokeStyle = "#fd1a00";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(boxX, boxY, boxW, boxH);
+        ctx.shadowBlur = 0;
+
+        // Trennlinien (BLU | TIMER | RED)
+        ctx.strokeStyle = "rgba(253, 26, 0, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(boxX + 100, boxY + 8); ctx.lineTo(boxX + 100, boxY + boxH - 8);
+        ctx.moveTo(boxX + boxW - 100, boxY + 8); ctx.lineTo(boxX + boxW - 100, boxY + boxH - 8);
+        ctx.stroke();
+
+        // Team-Punkte
+        ctx.font = "bold 30px 'VT323', monospace";
+        ctx.fillStyle = "#3498db";
+        ctx.fillText(`BLU ${match.scoreBlue}`, boxX + 50, boxY + boxH / 2 + 1);
+        ctx.fillStyle = "#fd1a00";
+        ctx.fillText(`${match.scoreRed} RED`, boxX + boxW - 50, boxY + boxH / 2 + 1);
+
+        // Mitte: Zeit / Status
+        ctx.font = "28px 'VT323', monospace";
+        ctx.fillStyle = "#ff5533";
+        if (match.state === 'starting') {
+            ctx.fillText("STANDBY", canvas.width / 2, boxY + boxH / 2 + 1);
         } else if (state.roomMode === 'knockout' || state.roomMode === 'sabotage') {
-            ctx.fillStyle = "#ecf0f1"; 
-            if (match.state === 'round_end') ctx.fillText(`NEXT IN ${match.timeRemaining}s`, canvas.width / 2, 45);
-            else {
-                const m = Math.floor(Math.max(0, match.timeRemaining) / 60).toString().padStart(2, '0'); 
+            if (match.state === 'round_end') {
+                ctx.fillText(`NEXT ${match.timeRemaining}S`, canvas.width / 2, boxY + boxH / 2 + 1);
+            } else {
+                const m = Math.floor(Math.max(0, match.timeRemaining) / 60).toString().padStart(2, '0');
                 const s = (Math.max(0, match.timeRemaining) % 60).toString().padStart(2, '0');
-                ctx.fillText(`R${match.round} - ${m}:${s}`, canvas.width / 2, 45);
+                ctx.fillText(`R${match.round} | ${m}:${s}`, canvas.width / 2, boxY + boxH / 2 + 1);
             }
-            
-            if (state.roomMode === 'sabotage' && match.isSabotageActive) {
-                ctx.fillStyle = "rgba(10, 15, 20, 0.9)";
-                ctx.fillRect(canvas.width / 2 - 100, 70, 200, 50);
-                ctx.strokeStyle = "#e74c3c";
-                ctx.strokeRect(canvas.width / 2 - 100, 70, 200, 50);
-                
-                const sm = Math.floor(Math.max(0, match.sabotageTimer) / 60).toString().padStart(2, '0'); 
-                const ss = (Math.max(0, match.sabotageTimer) % 60).toString().padStart(2, '0');
-                
-                ctx.fillStyle = "#e74c3c";
-                ctx.font = "bold 36px 'VT323', monospace";
-                ctx.fillText(`${sm}:${ss}`, canvas.width / 2, 105);
-                
-                if (match.sabotageTimer <= 10 && match.sabotageTimer % 2 === 0) {
-                     ctx.fillStyle = "rgba(231, 76, 60, 0.15)";
-                     ctx.fillRect(0, 0, canvas.width, canvas.height);
-                }
-            }
-        } else { 
-            const m = Math.floor(Math.max(0, match.timeRemaining) / 60).toString().padStart(2, '0'); const s = (Math.max(0, match.timeRemaining) % 60).toString().padStart(2, '0'); ctx.fillStyle = "#ecf0f1"; ctx.fillText(`${m}:${s}`, canvas.width / 2, 45); 
+        } else {
+            const m = Math.floor(Math.max(0, match.timeRemaining) / 60).toString().padStart(2, '0');
+            const s = (Math.max(0, match.timeRemaining) % 60).toString().padStart(2, '0');
+            ctx.fillText(`${m}:${s}`, canvas.width / 2, boxY + boxH / 2 + 1);
         }
+
+        // Infotext: Warmup-Banner im Terminal-Look
+        if (match.state === 'waiting') {
+            const infoText = "WARMUP // HOST MUST TYPE /START";
+            ctx.font = "20px 'VT323', monospace";
+            const infoW = ctx.measureText(infoText).width + 24;
+            const infoH = 26;
+            const infoY = boxY + boxH + 8;
+
+            ctx.fillStyle = "rgba(10, 0, 0, 0.85)";
+            ctx.fillRect(canvas.width / 2 - infoW / 2, infoY, infoW, infoH);
+            ctx.strokeStyle = "rgba(253, 26, 0, 0.7)";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(canvas.width / 2 - infoW / 2, infoY, infoW, infoH);
+
+            ctx.fillStyle = "#fd1a00";
+            ctx.fillText(infoText, canvas.width / 2, infoY + infoH / 2 + 1);
+        }
+
+        // Sabotage C4-Timer im gleichen Stil
+        if (state.roomMode === 'sabotage' && match.isSabotageActive) {
+            const c4W = 210;
+            const c4H = 38;
+            const c4Y = boxY + boxH + 10;
+            const sm = Math.floor(Math.max(0, match.sabotageTimer) / 60).toString().padStart(2, '0');
+            const ss = (Math.max(0, match.sabotageTimer) % 60).toString().padStart(2, '0');
+            const blink = Math.floor(Date.now() / 300) % 2 === 0;
+
+            ctx.fillStyle = "rgba(25, 0, 0, 0.9)";
+            ctx.fillRect(canvas.width / 2 - c4W / 2, c4Y, c4W, c4H);
+            ctx.strokeStyle = blink ? "#ff0000" : "#881100";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(canvas.width / 2 - c4W / 2, c4Y, c4W, c4H);
+
+            ctx.font = "bold 30px 'VT323', monospace";
+            ctx.fillStyle = blink ? "#ff2200" : "#fd1a00";
+            ctx.fillText(`C4 // ${sm}:${ss}`, canvas.width / 2, c4Y + c4H / 2 + 1);
+
+            if (match.sabotageTimer <= 10 && match.sabotageTimer % 2 === 0) {
+                ctx.fillStyle = "rgba(253, 26, 0, 0.14)";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+        }
+
+        ctx.restore();
     }
 
     // ==========================================
-    // 6. INTERAKTIONEN & C4 PLANTING 
+    // 6. INTERAKTIONEN (UNTER DEM FADENKREUZ) & C4 PLANTING
     // ==========================================
-    if (!state.isDead && !state.isPlanting) {
-        let nearestItem = null; let minDist = 80; 
-        for (let item of interactables) { let dist = Math.hypot(player.y - item.y, player.x - item.x); if (dist < minDist) { minDist = dist; nearestItem = item; } }
-        if (nearestItem) { 
-            const keyStr = keyMap['interact'] && keyMap['interact'].length > 0 ? keyMap['interact'][0].toUpperCase() : 'E'; 
-            ctx.fillStyle = nearestItem.color; ctx.font = "24px 'VT323', monospace"; ctx.textAlign = "center"; 
-            ctx.fillText(`[${keyStr}] TO HACK: ${nearestItem.label}`, canvas.width / 2, canvas.height - 280); 
-        }
+    const prompt = getInteractionPrompt(player, state, interactables, hackZones, shield);
+    if (prompt) {
+        const hasCrosshairBar = shield.isToggling || player.grapple.state === 'anchoring_zip' || (WEAPONS[player.weapon] && getIsReloading());
+        const py = mouse.y + (hasCrosshairBar ? 42 : 28);
+
+        ctx.save();
+        ctx.font = "18px 'VT323', monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const padX = 7;
+        const boxW = ctx.measureText(prompt.text).width + padX * 2;
+        const boxH = 20;
+
+        ctx.fillStyle = "rgba(10, 0, 0, 0.75)";
+        ctx.fillRect(mouse.x - boxW / 2, py - boxH / 2, boxW, boxH);
+        ctx.strokeStyle = prompt.color;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(mouse.x - boxW / 2, py - boxH / 2, boxW, boxH);
+
+        ctx.fillStyle = prompt.color;
+        ctx.fillText(prompt.text, mouse.x, py + 1);
+        ctx.restore();
     }
 
     if (state.isPlanting) {
@@ -276,12 +431,51 @@ export function drawHUD(ctx, canvas, player, state, mouse, camera, hitmarkers, d
 // ==========================================
 export function drawOverlays(ctx, canvas, state, player) {
     if (state.match && state.match.state === 'starting') {
-        ctx.fillStyle = "rgba(0, 0, 0, 0.6)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.textAlign = "center"; 
-        ctx.font = "bold 150px 'VT323', monospace"; ctx.fillStyle = "#f1c40f";
-        ctx.fillText(state.match.timeRemaining, canvas.width / 2, canvas.height / 2 + 30);
-        ctx.font = "40px 'VT323', monospace"; ctx.fillStyle = "#ffffff";
-        ctx.fillText("PREPARE FOR COMBAT", canvas.width / 2, canvas.height / 2 - 100);
+        const panelW = 440;
+        const panelH = 210;
+        const panelX = canvas.width / 2 - panelW / 2;
+        const panelY = canvas.height / 2 - panelH / 2;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(10, 0, 0, 0.78)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Terminal-Rahmen
+        ctx.shadowBlur = 16;
+        ctx.shadowColor = "rgba(253, 26, 0, 0.4)";
+        ctx.fillStyle = "rgba(10, 0, 0, 0.92)";
+        ctx.fillRect(panelX, panelY, panelW, panelH);
+        ctx.strokeStyle = "#fd1a00";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(panelX, panelY, panelW, panelH);
+        ctx.shadowBlur = 0;
+
+        // Obere & untere Trennlinie
+        ctx.strokeStyle = "rgba(253, 26, 0, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(panelX + 20, panelY + 44); ctx.lineTo(panelX + panelW - 20, panelY + 44);
+        ctx.moveTo(panelX + 20, panelY + panelH - 36); ctx.lineTo(panelX + panelW - 20, panelY + panelH - 36);
+        ctx.stroke();
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        ctx.font = "28px 'VT323', monospace";
+        ctx.fillStyle = "#fd1a00";
+        ctx.fillText("// PREPARE FOR COMBAT //", canvas.width / 2, panelY + 24);
+
+        ctx.shadowBlur = 18;
+        ctx.shadowColor = "#fd1a00";
+        ctx.font = "bold 120px 'VT323', monospace";
+        ctx.fillStyle = "#ff2a00";
+        ctx.fillText(state.match.timeRemaining, canvas.width / 2, canvas.height / 2 + 8);
+        ctx.shadowBlur = 0;
+
+        ctx.font = "22px 'VT323', monospace";
+        ctx.fillStyle = "#881100";
+        ctx.fillText("SYSTEMS LOCKED // DEPLOYING UNIT", canvas.width / 2, panelY + panelH - 18);
+        ctx.restore();
     }
 
     if (state.match && state.match.state === 'ended') {
@@ -385,19 +579,19 @@ export function drawMinimap(ctx, canvas, player, state, camera, socketId, mapDat
     for (const s of smokeClouds) { if (s.life > 0) { ctx.beginPath(); ctx.arc(s.x, s.y, s.currentRadius || 150, 0, Math.PI * 2); ctx.fill(); } }
     for (const f of fireZones) { ctx.beginPath(); ctx.arc(f.x, f.y, 150, 0, Math.PI * 2); ctx.fill(); }
 
-    // Echos (Spieler als dicke, heiße Phosphor-Klecke)
+   // Echos (Spieler als dicke, heiße Phosphor-Klecke)
     for (const id in state.serverPlayers) {
         const sp = state.serverPlayers[id];
         if (sp.isDead) continue;
         
         const isMe = (id === socketId);
-        const isEnemy = !isMe && state.myTeam !== 'none' && state.myTeam !== sp.team;
+        const isEnemy = !isMe && (state.myTeam === 'none' || state.myTeam !== sp.team);
 
         if (isEnemy) {
             if (isPlayerInSmoke(sp.x, sp.y)) continue;
-            if (isSightBlockedBySmoke(player.x, player.y, sp.x, sp.y)) continue;
+            if (!isInVision(sp.x, sp.y)) continue;
             const targetIsSneaking = sp.z === 0 && (sp.isSneaking || sp.isSliding);
-            if (!hasLineOfSight(player.x, player.y, sp.x, sp.y, targetIsSneaking)) continue;
+            if (targetIsSneaking && !hasLineOfSight(player.x, player.y, sp.x, sp.y, true)) continue;
         }
 
         // Radialer Glow (Hell im Zentrum, verblassend am Rand)

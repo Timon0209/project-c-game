@@ -1,17 +1,24 @@
-// vision.js
 import { smokeClouds } from './grenades.js';
-import { state } from './state.js'; // NEU: State importiert, um die Türen zu lesen
+import { state } from './state.js';
+import { pointInPolygon } from './utils.js';
 
 const fogCanvas = document.createElement('canvas');
 const fogCtx = fogCanvas.getContext('2d');
 
+const VISION_RADIUS = 1200;
+let lastVisionPolygon = [];
+let lastVisionOrigin = { x: 0, y: 0 };
+
+export function isInVision(x, y) {
+    if (lastVisionPolygon.length < 3) return false;
+    if (Math.hypot(x - lastVisionOrigin.x, y - lastVisionOrigin.y) > VISION_RADIUS) return false;
+    return pointInPolygon(x, y, lastVisionPolygon);
+}
 export function drawVision(ctx, player, walls, camera, canvas) {
     if (fogCanvas.width !== canvas.width || fogCanvas.height !== canvas.height) {
         fogCanvas.width = canvas.width;
         fogCanvas.height = canvas.height;
     }
-
-    const visionRadius = 1200;
     const segments = [];
     const pointsOfInterest = [];
 
@@ -129,7 +136,8 @@ export function drawVision(ctx, player, walls, camera, canvas) {
         }
         if (closestPt) polygonPoints.push(closestPt);
     }
-
+lastVisionPolygon = polygonPoints;
+    lastVisionOrigin = { x: player.x, y: player.y };
     fogCtx.globalCompositeOperation = "source-over";
     fogCtx.fillStyle = "#211919"; 
     fogCtx.fillRect(0, 0, canvas.width, canvas.height);
@@ -151,7 +159,7 @@ export function drawVision(ctx, player, walls, camera, canvas) {
 
     let visionGrad = fogCtx.createRadialGradient(
         Math.round(player.x - camera.x), Math.round(player.y - camera.y), 0,
-        Math.round(player.x - camera.x), Math.round(player.y - camera.y), visionRadius
+        Math.round(player.x - camera.x), Math.round(player.y - camera.y), VISION_RADIUS
     );
     visionGrad.addColorStop(0, "rgba(255, 255, 255, 1)");
     visionGrad.addColorStop(0.7, "rgba(255, 255, 255, 0.9)");
