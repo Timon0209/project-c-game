@@ -1,6 +1,10 @@
 // walls.js
 import { MAPS } from './maps.js';
 import { state } from './state.js'; 
+import { assets } from './assets.js';
+
+const BARS_STRIP_THICKNESS = 12;
+const C4_SCALE = 2;
 
 export const walls = [];
 export const puddles = [];
@@ -170,10 +174,58 @@ export function drawWalls(ctx) {
             }
         } 
         else if (w.type === 'metal_bars') {
-            ctx.fillStyle = "rgba(0, 0, 0, 0.4)"; ctx.fillRect(w.x, w.y, w.width, w.height);
-            ctx.fillStyle = "#7f8c8d";
-            for(let i = 0; i < w.width; i += 25) { ctx.fillRect(w.x + i + 8, w.y, 8, w.height); }
-            ctx.strokeStyle = "#2c3e50"; ctx.lineWidth = 4; ctx.strokeRect(w.x, w.y, w.width, w.height);
+            const barsImg = assets.images.bars;
+            if (barsImg && barsImg.complete && barsImg.naturalWidth > 0) {
+                const isVertical = w.height > w.width;
+                const length = isVertical ? w.height : w.width;
+                const thickness = isVertical ? w.width : w.height;
+                const stripH = Math.min(BARS_STRIP_THICKNESS, thickness);
+                const tileW = Math.max(1, (barsImg.width / barsImg.height) * stripH);
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(w.x, w.y, w.width, w.height);
+                ctx.clip();
+
+                if (isVertical) {
+                    ctx.translate(w.x + w.width, w.y);
+                    ctx.rotate(Math.PI / 2);
+                } else {
+                    ctx.translate(w.x, w.y);
+                }
+
+                if (thickness > stripH * 2) {
+                    ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+                    ctx.fillRect(0, 0, length, thickness);
+
+                    for (let x = 0; x < length; x += tileW) {
+                        const drawX = Math.floor(x);
+                        const drawW = Math.ceil(tileW) + 1;
+                        ctx.drawImage(barsImg, drawX, 0, drawW, stripH);
+                    }
+
+                    ctx.save();
+                    ctx.translate(0, thickness);
+                    ctx.scale(1, -1);
+                    for (let x = 0; x < length; x += tileW) {
+                        const drawX = Math.floor(x);
+                        const drawW = Math.ceil(tileW) + 1;
+                        ctx.drawImage(barsImg, drawX, 0, drawW, stripH);
+                    }
+                    ctx.restore();
+                } else {
+                    const offsetY = Math.floor((thickness - stripH) / 2);
+                    for (let x = 0; x < length; x += tileW) {
+                        ctx.drawImage(barsImg, Math.floor(x), offsetY, Math.ceil(tileW) + 1, stripH);
+                    }
+                }
+                ctx.restore();
+            } else {
+                ctx.fillStyle = "rgba(0, 0, 0, 0.4)"; ctx.fillRect(w.x, w.y, w.width, w.height);
+                ctx.fillStyle = "#7f8c8d";
+                for(let i = 0; i < w.width; i += 25) { ctx.fillRect(w.x + i + 8, w.y, 8, w.height); }
+                ctx.strokeStyle = "#2c3e50"; ctx.lineWidth = 4; ctx.strokeRect(w.x, w.y, w.width, w.height);
+            }
         }
         else if (w.isLow) {
             ctx.fillStyle = "#3a423f"; ctx.fillRect(w.x, w.y, w.width, w.height);
@@ -197,17 +249,17 @@ export function drawInteractables(ctx) {
 export function drawBomb(ctx) {
     if (state.roomMode === 'sabotage' && state.match && state.match.bomb && state.match.bomb.isDropped) {
         const b = state.match.bomb;
-        
-        ctx.fillStyle = "#2c3e50";
-        ctx.fillRect(b.x - 15, b.y - 10, 30, 20);
-        
-        ctx.fillStyle = "#e74c3c";
-        ctx.fillRect(b.x - 10, b.y - 5, 20, 10);
-        
-        const blink = Math.floor(Date.now() / 250) % 2 === 0;
-        ctx.fillStyle = blink ? "#ff0000" : "#550000";
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, 4, 0, Math.PI * 2);
-        ctx.fill();
+
+        const c4Img = assets.images.c4;
+        if (c4Img && c4Img.complete && c4Img.naturalWidth > 0) {
+            const w = Math.round(c4Img.width * C4_SCALE);
+            const h = Math.round(c4Img.height * C4_SCALE);
+            ctx.drawImage(c4Img, Math.round(b.x - w / 2), Math.round(b.y - h / 2), w, h);
+        } else {
+            ctx.fillStyle = "#2c3e50";
+            ctx.fillRect(b.x - 15, b.y - 10, 30, 20);
+            ctx.fillStyle = "#e74c3c";
+            ctx.fillRect(b.x - 10, b.y - 5, 20, 10);
+        }
     }
 }

@@ -217,6 +217,7 @@ export function shoot(player, serverPlayers, socketId, walls, shieldObj, onHitPl
     const sinA = Math.sin(finalAngle);
 
     let maxDist = 2000; let bestDist = maxDist;
+    let hitInfo = null;
     let pixelsInWall = 0; let wallEnterX = null; let wallEnterY = null; let penetratedAnyWall = false;
 
     const crossedLowWalls = new Set();
@@ -405,6 +406,7 @@ export function shoot(player, serverPlayers, socketId, walls, shieldObj, onHitPl
 
                 if (isHit) {
                     bestDist = i; playerHit = true;
+                    hitInfo = { targetId: id, x: cx, y: cy, angle: finalAngle, isHeadshot };
                     const finalDmg = actualDamage * (isHeadshot ? GAME_CONFIG.HEADSHOT_MULTIPLIER : 1);
                     onHitPlayer(id, finalDmg);
                     hitmarkers.push({ life: 20, maxLife: 20, isWallbang: isWallbang, type: isHeadshot ? 'headshot' : 'flesh' });
@@ -425,7 +427,7 @@ export function shoot(player, serverPlayers, socketId, walls, shieldObj, onHitPl
 
     let tracerEndX = startX + cosA * bestDist; let tracerEndY = startY + sinA * bestDist;
     projectiles.push({ startX: startX, startY: startY, x: startX, y: startY, endX: tracerEndX, endY: tracerEndY, angle: finalAngle, speed: wpn.speed, maxDist: bestDist, currentDist: 0 });
-    return { startX: startX, startY: startY, finalAngle, weapon: player.weapon, senderId: socketId, maxDist: bestDist };
+    return { startX: startX, startY: startY, finalAngle, weapon: player.weapon, senderId: socketId, maxDist: bestDist, hitInfo };
 }
 
 export function updateProjectiles(shieldObj, currentWeaponName) {

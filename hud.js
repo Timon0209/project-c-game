@@ -408,21 +408,46 @@ export function drawHUD(ctx, canvas, player, state, mouse, camera, hitmarkers, d
     }
 
     if (state.isPlanting) {
-        const reqTime = (state.myTeam === 'red') ? 4000 : 6000;
+        const isPlant = (state.myTeam === 'red');
+        const reqTime = isPlant ? 4000 : 6000;
         const pct = Math.min(1, state.plantProgress / reqTime);
-        
-        ctx.fillStyle = "#f1c40f";
-        ctx.font = "bold 30px 'VT323', monospace";
+        const accent = isPlant ? "#fd1a00" : "#3498db";
+        const accentDim = isPlant ? "rgba(253, 26, 0, 0.25)" : "rgba(52, 152, 219, 0.25)";
+
+        const boxW = 240;
+        const boxH = 54;
+        const boxX = canvas.width / 2 - boxW / 2;
+        const boxY = canvas.height / 2 + 72;
+
+        ctx.save();
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = accentDim;
+        ctx.fillStyle = "rgba(10, 0, 0, 0.88)";
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(boxX, boxY, boxW, boxH);
+        ctx.shadowBlur = 0;
+
+        ctx.font = "bold 24px 'VT323', monospace";
+        ctx.fillStyle = accent;
         ctx.textAlign = "center";
-        ctx.fillText(`${state.plantActionText}...`, canvas.width/2, canvas.height/2 + 80);
-        
-        ctx.fillStyle = "rgba(0,0,0,0.6)";
-        ctx.fillRect(canvas.width/2 - 100, canvas.height/2 + 95, 200, 15);
-        ctx.fillStyle = (state.myTeam === 'red') ? "#e74c3c" : "#3498db";
-        ctx.fillRect(canvas.width/2 - 100, canvas.height/2 + 95, 200 * pct, 15);
-        
-        ctx.strokeStyle = "rgba(255,255,255,0.8)";
-        ctx.strokeRect(canvas.width/2 - 100, canvas.height/2 + 95, 200, 15);
+        ctx.textBaseline = "middle";
+        ctx.fillText(`// ${state.plantActionText} ${Math.round(pct * 100)}% //`, canvas.width / 2, boxY + 18);
+
+        const barX = boxX + 14;
+        const barY = boxY + 34;
+        const barW = boxW - 28;
+        const barH = 10;
+
+        ctx.fillStyle = accentDim;
+        ctx.fillRect(barX, barY, barW, barH);
+        ctx.fillStyle = accent;
+        ctx.fillRect(barX, barY, barW * pct, barH);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(barX, barY, barW, barH);
+        ctx.restore();
     }
 }
 

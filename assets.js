@@ -1,6 +1,4 @@
 // assets.js
-export const assets = { images: {}, loaded: 0, total: 37 }; // Total auf 37 erhöht
-
 const imageFiles = {
     player_base: 'assets/img/player_base.png',
     player_head: 'assets/img/player_head.png',
@@ -20,6 +18,8 @@ const imageFiles = {
     gadget_grappler: 'assets/img/gadget_grappler.png',
     grappling_hook_closed: 'assets/img/grappling_hook_closed.png',
     grappling_hook_open: 'assets/img/grappling_hook_open.png',
+    zipline_base: 'assets/img/ZipLine_Base.png',
+    zipline_head: 'assets/img/ZipLine_Head.png',
     
     tile_boden_base: 'assets/img/tile_boden_base.png',
     tile_boden_base2: 'assets/img/tile_boden_base2.png',
@@ -28,16 +28,26 @@ const imageFiles = {
     tile_boden_mid2: 'assets/img/tile_boden_mid2.png',
     tile_boden_mid3: 'assets/img/tile_boden_mid3.png',
 
-    // NEU: Die 9 Wasser-Kacheln
-    wasser_ecke_ol: 'assets/img/Wasser_Ecke_OL.png',
-    wasser_ecke_or: 'assets/img/Wasser_Ecke_OR.png',
-    wasser_ecke_ul: 'assets/img/Wasser_Ecke_UL.png',
-    wasser_ecke_ur: 'assets/img/Wasser_Ecke_UR.png',
-    wasser_mid_o: 'assets/img/Wasser_Mid_O.png',
-    wasser_mid_u: 'assets/img/Wasser_Mid_U.png',
-    wasser_side_l: 'assets/img/Wasser_Side_L.png',
-    wasser_side_r: 'assets/img/Wasser_Side_R.png',
-    wasser_mid: 'assets/img/Wasser_Mid.png',
+    boden_detail1: 'assets/img/Boden_Detail1.png',
+    boden_detail2: 'assets/img/Boden_Detail2.png',
+    boden_detail3: 'assets/img/Boden_Detail3.png',
+    boden_detail4: 'assets/img/Boden_Detail4.png',
+    boden_detail5: 'assets/img/Boden_Detail5.png',
+    boden_detail6: 'assets/img/Boden_Detail6.png',
+
+    // Monofarbige Wasser-Basis + gleitende Wellen-Effekte
+    wasser_base: 'assets/img/Wasser_Base.png',
+    wasser_edge: 'assets/img/Wasser_Edge.png',
+    wasser_effekt1: 'assets/img/Wasser_Effekt1.png',
+    wasser_effekt2: 'assets/img/Wasser_Effekt2.png',
+    wasser_effekt3: 'assets/img/Wasser_Effekt3.png',
+
+    bars: 'assets/img/Bars.png',
+
+    c4: 'assets/img/C4.png',
+    blood1: 'assets/img/Blood1.png',
+    blood2: 'assets/img/Blood2.png',
+    blood3: 'assets/img/Blood3.png',
 
     grenade_smoke: 'assets/img/grenade_smoke.png',
     gadget_shield: 'assets/img/gadget_shield.png',
@@ -45,10 +55,18 @@ const imageFiles = {
     muzzle_flash: 'assets/img/muzzle_flash.png'
 };
 
+export const assets = { images: {}, loaded: 0, total: Object.keys(imageFiles).length };
+
 export function loadAssets() {
     for (let key in imageFiles) {
-        assets.images[key] = new Image();
-        assets.images[key].src = imageFiles[key];
-        assets.images[key].onload = () => { assets.loaded++; };
+        const img = new Image();
+        img.onload = () => { assets.loaded++; };
+        img.onerror = () => {
+            console.error(`[ASSETS] Konnte Bild nicht laden: ${imageFiles[key]}`);
+            assets.images[key] = null;
+            assets.loaded++;
+        };
+        img.src = imageFiles[key];
+        assets.images[key] = img;
     }
 }

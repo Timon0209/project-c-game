@@ -39,7 +39,36 @@ export function drawGrappleRope(ctx, x1, y1, x2, y2, state) {
     }
 }
 
-export function drawPlayer(ctx, myTeam) {
+const ZIPLINE_SCALE = 1.5;
+
+export function drawZipline(ctx, zip) {
+    const angle = Math.atan2(zip.endY - zip.startY, zip.endX - zip.startX);
+    const sx = Math.round(zip.startX);
+    const sy = Math.round(zip.startY);
+    const assetsReady = assets && assets.loaded === assets.total;
+
+    if (assetsReady && assets.images.zipline_base) {
+        const baseImg = assets.images.zipline_base;
+        const bw = Math.round(baseImg.width * ZIPLINE_SCALE);
+        const bh = Math.round(baseImg.height * ZIPLINE_SCALE);
+        ctx.drawImage(baseImg, Math.round(sx - bw / 2), Math.round(sy - bh / 2), bw, bh);
+    }
+
+    drawGrappleRope(ctx, zip.startX, zip.startY, zip.endX, zip.endY, 'anchoring_zip');
+
+    if (assetsReady && assets.images.zipline_head) {
+        const headImg = assets.images.zipline_head;
+        const hw = Math.round(headImg.width * ZIPLINE_SCALE);
+        const hh = Math.round(headImg.height * ZIPLINE_SCALE);
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(angle);
+        ctx.drawImage(headImg, Math.round(-hw / 2), Math.round(-hh / 2), hw, hh);
+        ctx.restore();
+    }
+}
+
+export function drawPlayer(ctx, myTeam, onBeforeHead = null) {
     if (player.isSliding) {
         ctx.fillStyle = "rgba(149, 165, 166, 0.3)"; ctx.beginPath(); ctx.arc(player.x - player.slideDx * 15, player.y - player.slideDy * 15, player.radius * 0.8, 0, Math.PI * 2); ctx.fill(); ctx.closePath();
     }
@@ -158,6 +187,8 @@ export function drawPlayer(ctx, myTeam) {
         }
         ctx.restore();
 
+        if (onBeforeHead) onBeforeHead(ctx, scale);
+
         ctx.save(); ctx.rotate(player.angle);
         if (assets.images.player_head) { let headImg = assets.images.player_head; let drawHeadW = headImg.width * scaleFactor; let drawHeadH = headImg.height * scaleFactor; ctx.drawImage(headImg, -(drawHeadW / 2) + currentHeadOffsetX, -(drawHeadH / 2) + currentHeadOffsetY, drawHeadW, drawHeadH); }
         ctx.restore();
@@ -169,7 +200,7 @@ export function drawPlayer(ctx, myTeam) {
     ctx.restore(); 
 }
 
-export function drawOtherPlayer(ctx, p, myTeam) {
+export function drawOtherPlayer(ctx, p, myTeam, onBeforeHead = null) {
     if (p.isDead) return;
 
     ctx.save(); ctx.translate(p.x, p.y); 
@@ -286,6 +317,8 @@ export function drawOtherPlayer(ctx, p, myTeam) {
             if (isSprintingState && assets.images.player_sprint_backpack) { let bpImg = assets.images.player_sprint_backpack; let bpW = bpImg.width * scaleFactor * ANIM_CONFIG.backpackScale; let bpH = bpImg.height * scaleFactor * ANIM_CONFIG.backpackScale; ctx.save(); ctx.translate(ANIM_CONFIG.backpackOffsetX, ANIM_CONFIG.backpackOffsetY); ctx.rotate(ANIM_CONFIG.backpackRotation * (Math.PI / 180)); ctx.drawImage(bpImg, -bpW / 2, -bpH / 2, bpW, bpH); ctx.restore(); }
         }
         ctx.restore();
+
+        if (onBeforeHead) onBeforeHead(ctx, scale);
 
         ctx.save(); ctx.rotate(baseAng);
         if (assets.images.player_head) { let headImg = assets.images.player_head; let drawHeadW = headImg.width * scaleFactor; let drawHeadH = headImg.height * scaleFactor; ctx.drawImage(headImg, -(drawHeadW / 2) + currentHeadOffsetX, -(drawHeadH / 2) + currentHeadOffsetY, drawHeadW, drawHeadH); }

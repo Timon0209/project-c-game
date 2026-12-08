@@ -2,7 +2,7 @@
 import { setupInput, mouse, keyMap, keys, isActionPressed, clearKeys } from './input.js';
 import { updateCamera, camera } from './camera.js';
 import { updatePlayer, player, resetPlayer } from './player.js';
-import { drawPlayer, drawOtherPlayer, drawGrappleRope } from './playerRenderer.js';
+import { drawPlayer, drawOtherPlayer, drawGrappleRope, drawZipline } from './playerRenderer.js';
 import { drawMap } from './map.js';
 import { shoot, updateProjectiles, drawProjectiles, reload, cancelReload, getAmmo, getIsReloading, getReloadProgress, resetAmmo, addForeignTracer, getCurrentSpread, hitmarkers, wallHoles, getBarrelPosition, clearProjectiles } from './projectiles.js';
 import { throwGrenade, updateGrenades, drawGrenades, resetGrenades, throwForeignGrenade, explosions, smokeClouds, fireZones } from './grenades.js';
@@ -34,6 +34,133 @@ ctx.imageSmoothingEnabled = false; scopeCtx.imageSmoothingEnabled = false;
 player.muzzleFlash = 0;
 let ignoreDeathSyncUntil = 0;
 let damageIndicators = [];
+const C4_SCALE = 2;
+const BLOOD_ANGLE_OFFSET = 0;
+const MAX_BLOOD_DECALS = 80;
+const BLOOD_LIFETIME = 20;
+const BLOOD_FADE_DURATION = 2;
+const BLOOD_AIR_DURATION = 0.2;
+
+let bloodDecals = [];
+let lastShotHit = {};
+let pendingBlood = {};
+let lastLocalBlood = {};
+
+function isTargetDead(id) {
+    if (!id) return true;
+    if (id === socket.id) return state.isDead;
+    return !state.serverPlayers[id] || state.serverPlayers[id].isDead;
+}
+
+function spawnBlood(x, y, angle = null, count = 2, targetId = null) {
+    const directional = angle !== null && angle !== undefined;
+    for (let i = 0; i < count; i++) {
+        const sprayAngle = directional
+            ? angle + (Math.random() - 0.5) * 0.45
+            : Math.random() * Math.PI * 2;
+        const speed = directional ? (160 + Math.random() * 190) : (40 + Math.random() * 70);
+        const startOffset = directional ? (4 + Math.random() * 6) : (Math.random() * 6);
+
+        bloodDecals.push({
+            x: x + Math.cos(sprayAngle) * startOffset,
+            y: y + Math.sin(sprayAngle) * startOffset,
+            vx: Math.cos(sprayAngle) * speed,
+            vy: Math.sin(sprayAngle) * speed,
+            angle: sprayAngle + BLOOD_ANGLE_OFFSET,
+            scale: 1.5 + Math.random() * 0.8,
+            variant: Math.floor(Math.random() * 3),
+            alpha: 0.78 + Math.random() * 0.2,
+            age: 0,
+            airDuration: BLOOD_AIR_DURATION,
+            targetId
+        });
+        if (bloodDecals.length > MAX_BLOOD_DECALS) bloodDecals.shift();
+    }
+}
+
+function updateBlood() {
+    const dt = TICK_INTERVAL / 1000;
+    const damp = Math.pow(0.0008, dt);
+    for (let i = bloodDecals.length - 1; i >= 0; i--) {
+        const b = bloodDecals[i];
+        b.age += dt;
+        if (b.age >= BLOOD_LIFETIME) {
+            bloodDecals.splice(i, 1);
+            continue;
+        }
+
+        if (Math.abs(b.vx) > 2 || Math.abs(b.vy) > 2) {
+            b.x += b.vx * dt;
+            b.y += b.vy * dt;
+            b.vx *= damp;
+            b.vy *= damp;
+        } else {
+            b.vx = 0;
+            b.vy = 0;
+        }
+    }
+
+    const now = Date.now();
+    for (const id in pendingBlood) {
+        if (now - pendingBlood[id].time > 90) {
+            const pb = pendingBlood[id];
+            spawnBlood(pb.x, pb.y, null, pb.count, id);
+            delete pendingBlood[id];
+        }
+    }
+}
+
+function drawAirborneBlood(ctx, targetId, px, py, playerScale) {
+    if (!assets || assets.loaded !== assets.total || bloodDecals.length === 0) return;
+    const bloodImages = [assets.images.blood1, assets.images.blood2, assets.images.blood3];
+
+    for (const b of bloodDecals) {
+        if (b.targetId !== targetId || b.age >= b.airDuration) continue;
+
+        const img = bloodImages[b.variant];
+        if (!img) continue;
+
+        const progress = b.age / b.airDuration;
+        const curScale = b.scale * (0.75 + 0.25 * progress);
+        const w = Math.round(img.width * curScale);
+        const h = Math.round(img.height * curScale);
+
+        ctx.save();
+        ctx.scale(1 / playerScale, 1 / playerScale);
+        ctx.globalAlpha = b.alpha;
+        ctx.translate(Math.round(b.x - px), Math.round(b.y - py));
+        ctx.rotate(b.angle);
+        ctx.drawImage(img, Math.round(-w / 2), Math.round(-h / 2), w, h);
+        ctx.restore();
+    }
+}
+
+function drawBlood(ctx) {
+    if (!assets || assets.loaded !== assets.total || bloodDecals.length === 0) return;
+    const bloodImages = [assets.images.blood1, assets.images.blood2, assets.images.blood3];
+
+    for (const b of bloodDecals) {
+        if (b.age < b.airDuration && b.targetId && !isTargetDead(b.targetId)) continue;
+
+        if (b.x + 80 < camera.x || b.x - 80 > camera.x + canvas.width ||
+            b.y + 80 < camera.y || b.y - 80 > camera.y + canvas.height) continue;
+
+        const img = bloodImages[b.variant];
+        if (!img) continue;
+        const fade = b.age > (BLOOD_LIFETIME - BLOOD_FADE_DURATION)
+            ? Math.max(0, (BLOOD_LIFETIME - b.age) / BLOOD_FADE_DURATION)
+            : 1;
+        const w = Math.round(img.width * b.scale);
+        const h = Math.round(img.height * b.scale);
+
+        ctx.save();
+        ctx.globalAlpha = b.alpha * fade;
+        ctx.translate(Math.round(b.x), Math.round(b.y));
+        ctx.rotate(b.angle);
+        ctx.drawImage(img, Math.round(-w / 2), Math.round(-h / 2), w, h);
+        ctx.restore();
+    }
+}
 
 function resizeCanvas() { 
     canvas.width = window.innerWidth; canvas.height = window.innerHeight; 
@@ -60,6 +187,26 @@ socket.on('connect', () => {
 socket.on('init', (data) => { player.name = data.name; setTerminalPrompt(player.name); });
 
 socket.on('gameState', (playersFromServer) => { 
+    const now = Date.now();
+    for (const id in playersFromServer) {
+        const curr = playersFromServer[id];
+        const prev = state.serverPlayers[id];
+        if (prev && curr.hp < prev.hp && !prev.isDead) {
+            if (now - (lastLocalBlood[id] || 0) < 150) continue;
+
+            const count = (curr.isDead || curr.hp <= 0) ? 4 : 2;
+            const shot = lastShotHit[id];
+            if (shot && now - shot.time < 250) {
+                spawnBlood(shot.x, shot.y, shot.angle, count, id);
+                delete lastShotHit[id];
+            } else {
+                const bx = (id === socket.id) ? player.x : curr.x;
+                const by = (id === socket.id) ? player.y : curr.y;
+                pendingBlood[id] = { x: bx, y: by, count, time: now };
+            }
+        }
+    }
+
     state.serverPlayers = playersFromServer; 
     if (state.terminalActive) updateTerminalHUD(); 
     if (state.serverPlayers[socket.id]) {
@@ -75,6 +222,10 @@ socket.on('gameState', (playersFromServer) => {
 });
 
 socket.on('joinedTeam', (data) => { 
+    bloodDecals = [];
+    pendingBlood = {};
+    lastShotHit = {};
+    lastLocalBlood = {};
     state.myTeam = data.team; 
     state.roomMode = data.mode; 
     state.selectedRoom = data.id; 
@@ -155,6 +306,41 @@ socket.on('enemyShot', (data) => {
             damageIndicators.push({ angle: angleFromAttacker, life: 90, maxLife: 90 }); 
         }
     }
+
+    if (data.maxDist && data.maxDist < 2000) {
+        const hitX = data.startX + Math.cos(data.finalAngle) * data.maxDist;
+        const hitY = data.startY + Math.sin(data.finalAngle) * data.maxDist;
+
+        let hitId = null;
+        let bestD = 40;
+
+        if (!state.isDead && sId !== socket.id) {
+            const d = Math.hypot(player.x - hitX, player.y - hitY);
+            if (d < bestD) {
+                bestD = d;
+                hitId = socket.id;
+            }
+        }
+        for (const id in state.serverPlayers) {
+            if (id === sId || id === socket.id) continue;
+            const sp = state.serverPlayers[id];
+            if (sp.isDead) continue;
+            const d = Math.hypot(sp.x - hitX, sp.y - hitY);
+            if (d < bestD) {
+                bestD = d;
+                hitId = id;
+            }
+        }
+
+        if (hitId) {
+            if (pendingBlood[hitId]) {
+                spawnBlood(hitX, hitY, data.finalAngle, pendingBlood[hitId].count, hitId);
+                delete pendingBlood[hitId];
+            } else {
+                lastShotHit[hitId] = { x: hitX, y: hitY, angle: data.finalAngle, time: Date.now() };
+            }
+        }
+    }
 });
 
 socket.on('enemyReload', (data) => {
@@ -200,6 +386,10 @@ socket.on('matchUpdate', (matchData) => { state.match = matchData; });
 
 socket.on('forceRespawn', () => { 
     ignoreDeathSyncUntil = Date.now() + 1000;
+    bloodDecals = [];
+    pendingBlood = {};
+    lastShotHit = {};
+    lastLocalBlood = {};
     if (state.currentMapName) loadMap(state.currentMapName); 
     resetPlayer(); 
     resetAmmo(player.loadout.primary); 
@@ -215,6 +405,10 @@ socket.on('forceRespawn', () => {
 
 initUI(socket, () => { 
     ignoreDeathSyncUntil = Date.now() + 1000;
+    bloodDecals = [];
+    pendingBlood = {};
+    lastShotHit = {};
+    lastLocalBlood = {};
     if (state.currentMapName) loadMap(state.currentMapName);
     resetPlayer(); resetAmmo(player.loadout.primary); resetGrenades(); resetMelee(); clearProjectiles();
     shield.isEquipped = false; shield.isToggling = false; shield.isDeployed = false; shield.hp = 200; shield.isBroken = false;
@@ -311,6 +505,7 @@ function update() {
     const combinedWallsForGrenades = [...walls];
     for (const e of elevations) { combinedWallsForGrenades.push({ x: e.x, y: e.y, width: e.width, height: e.height, isLow: true, elevation: 1 }); }
 
+    updateBlood();
     updateProjectiles(shield, player.weapon); 
     updateGrenades(combinedWallsForGrenades, player, state.myTeam, state.serverPlayers, socket.id, onHitPlayer, handleFlashbang); 
     updateMelee();  
@@ -535,7 +730,15 @@ function update() {
         if (wpn && (wpn.semiAuto ? (mouse.leftDown && !lastLeftClickState) : mouse.leftDown) && !getIsReloading()) {
             const onHitWall = (wIndex, dmg) => socket.emit('damageWall', wIndex, dmg);
             const shotData = shoot(player, state.serverPlayers, socket.id, walls, shield, onHitPlayer, onHitShield, onHitWall, state.myTeam);
-            if (shotData) { socket.emit('fireShot', shotData); player.muzzleFlash = 3; }
+            if (shotData) {
+                if (shotData.hitInfo) {
+                    const hi = shotData.hitInfo;
+                    spawnBlood(hi.x, hi.y, hi.angle, hi.isHeadshot ? 3 : 2, hi.targetId);
+                    lastLocalBlood[hi.targetId] = Date.now();
+                }
+                socket.emit('fireShot', shotData);
+                player.muzzleFlash = 3;
+            }
         } else if (player.weapon === 'tactical') { 
             const inv = player.grenadeInventory;
             let scale = 1; if (player.z > 0) scale = 1 + (player.z / 20) * 0.1; else if (player.isSliding || isActionPressed('sneak')) scale = 0.85;
@@ -612,7 +815,7 @@ function draw() {
     if (!state.gameStarted) { camera.x = (currentMapWidth / 2) - (canvas.width / 2); camera.y = (currentMapHeight / 2) - (canvas.height / 2); }
     ctx.translate(-camera.x, -camera.y);
 
-    drawMap(ctx); drawElevations(ctx); drawInteractables(ctx);
+    drawMap(ctx); drawElevations(ctx); drawInteractables(ctx); drawBlood(ctx);
 
     ctx.lineWidth = 1; ctx.setLineDash([8, 8]); ctx.fillStyle = "rgba(255, 255, 255, 0.02)"; ctx.strokeStyle = "rgba(253, 26, 0, 0.15)"; 
     for (const w of walls) {
@@ -635,16 +838,6 @@ function draw() {
     }
     ctx.setLineDash([]);
     
-    drawBomb(ctx);
-
-    if (state.roomMode === 'sabotage' && state.match && state.match.isSabotageActive && state.match.activeZoneIndex !== -1) {
-        const z = hackZones[state.match.activeZoneIndex];
-        const bx = z.x + z.width/2; const by = z.y + z.height/2;
-        ctx.fillStyle = "#2c3e50"; ctx.fillRect(bx - 15, by - 10, 30, 20); ctx.fillStyle = "#e74c3c"; ctx.fillRect(bx - 10, by - 5, 20, 10);
-        const blink = Math.floor(Date.now() / 150) % 2 === 0; ctx.fillStyle = blink ? "#ff0000" : "#550000";
-        ctx.beginPath(); ctx.arc(bx, by, 4, 0, Math.PI * 2); ctx.fill();
-    }
-    
     drawMelee(ctx);
     
     for (const id in state.serverPlayers) { 
@@ -652,12 +845,12 @@ function draw() {
         if (id !== socket.id && sp.z === 0 && (sp.isSneaking || sp.isSliding) && !isPlayerInSmoke(sp.x, sp.y) && !isSightBlockedBySmoke(player.x, player.y, sp.x, sp.y)) { 
             if (!hasLineOfSight(player.x, player.y, sp.x, sp.y, true)) continue;
             ctx.save(); if (sp.elevation === 1) { ctx.translate(sp.x, sp.y); ctx.scale(1.1, 1.1); ctx.translate(-sp.x, -sp.y); }
-            drawOtherPlayer(ctx, sp, state.myTeam); ctx.restore();
+            drawOtherPlayer(ctx, sp, state.myTeam, (c, sc) => drawAirborneBlood(c, id, sp.x, sp.y, sc)); ctx.restore();
         }
     }
     if (state.gameStarted && !state.isDead && player.z === 0 && (isActionPressed('sneak') || player.isSliding)) {
         ctx.save(); if (player.elevation === 1) { ctx.translate(player.x, player.y); ctx.scale(1.1, 1.1); ctx.translate(-player.x, -player.y); }
-        drawPlayer(ctx, state.myTeam); ctx.restore();
+        drawPlayer(ctx, state.myTeam, (c, sc) => drawAirborneBlood(c, socket.id, player.x, player.y, sc)); ctx.restore();
     }
     
     drawGrenades(ctx, false, isOnLowWall); 
@@ -739,6 +932,25 @@ function draw() {
     }
 
     drawWalls(ctx);
+    drawBomb(ctx);
+
+    if (state.roomMode === 'sabotage' && state.match && state.match.isSabotageActive && state.match.activeZoneIndex !== -1) {
+        const z = hackZones[state.match.activeZoneIndex];
+        const bx = z.x + z.width / 2;
+        const by = z.y + z.height / 2;
+        const c4Img = assets.images.c4;
+
+        if (c4Img && c4Img.complete && c4Img.naturalWidth > 0) {
+            const w = Math.round(c4Img.width * C4_SCALE);
+            const h = Math.round(c4Img.height * C4_SCALE);
+            ctx.drawImage(c4Img, Math.round(bx - w / 2), Math.round(by - h / 2), w, h);
+        } else {
+            ctx.fillStyle = "#2c3e50";
+            ctx.fillRect(bx - 15, by - 10, 30, 20);
+            ctx.fillStyle = "#e74c3c";
+            ctx.fillRect(bx - 10, by - 5, 20, 10);
+        }
+    }
 
     for (const id in state.doors) {
         const d = state.doors[id]; ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.currentAngle);
@@ -750,7 +962,7 @@ function draw() {
 
     if (state.gameStarted && !state.isDead && shield.isDeployed) drawShield(ctx);
 
-    for (const zip of state.zipLines) drawGrappleRope(ctx, zip.startX, zip.startY, zip.endX, zip.endY, 'anchoring_zip'); 
+    for (const zip of state.zipLines) drawZipline(ctx, zip);
     for (const id in state.serverPlayers) {
         const sp = state.serverPlayers[id];
         if (id !== socket.id && (sp.grappleState === 'shooting_short' || sp.grappleState === 'pulling' || sp.grappleState === 'shooting_zip' || sp.grappleState === 'anchoring_zip')) {
@@ -766,13 +978,13 @@ function draw() {
         if (id !== socket.id && (sp.z > 0 || (!sp.isSneaking && !sp.isSliding)) && !isPlayerInSmoke(sp.x, sp.y) && !isSightBlockedBySmoke(player.x, player.y, sp.x, sp.y)) { 
             if (!hasLineOfSight(player.x, player.y, sp.x, sp.y, false)) continue;
             ctx.save(); if (sp.elevation === 1) { ctx.translate(sp.x, sp.y); ctx.scale(1.1, 1.1); ctx.translate(-sp.x, -sp.y); }
-            drawOtherPlayer(ctx, sp, state.myTeam); ctx.restore();
+            drawOtherPlayer(ctx, sp, state.myTeam, (c, sc) => drawAirborneBlood(c, id, sp.x, sp.y, sc)); ctx.restore();
         }
     }
     
     if (state.gameStarted && !state.isDead && (player.z > 0 || (!isActionPressed('sneak') && !player.isSliding))) {
         ctx.save(); if (player.elevation === 1) { ctx.translate(player.x, player.y); ctx.scale(1.1, 1.1); ctx.translate(-player.x, -player.y); }
-        drawPlayer(ctx, state.myTeam); ctx.restore();
+        drawPlayer(ctx, state.myTeam, (c, sc) => drawAirborneBlood(c, socket.id, player.x, player.y, sc)); ctx.restore(); 
     }
     
     if (player.muzzleFlash > 0 && assets.images.muzzle_flash && WEAPONS[player.weapon]) {
