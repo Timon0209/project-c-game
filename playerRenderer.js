@@ -82,12 +82,14 @@ export function drawPlayer(ctx, myTeam, onBeforeHead = null) {
 
     if (assets && assets.loaded === assets.total) {
         let isSneaking = isActionPressed('sneak') && assets.images.player_sneak; let isJumping = player.z > 0 && assets.images.player_jump; let isSprintingState = player.isSprinting && !isJumping && !player.isSliding;
+        const isPunching = (player.punchTimer || 0) > 0 && assets.images.player_punch;
+        const punchPullback = isPunching ? Math.sin((player.punchTimer / 22) * Math.PI) * 16 : 0;
         let baseImg = assets.images.player_base; if (isSneaking) baseImg = assets.images.player_sneak; if (isJumping) baseImg = assets.images.player_jump;
         let isSprintingSprite = false; let sprintFlipY = 1;
         if (isSprintingState && assets.images.player_sprint) { let cycleSin = Math.sin(player.walkCycle || 0); if (cycleSin > ANIM_CONFIG.sprintFrameThreshold) { isSprintingSprite = true; sprintFlipY = -1; } else if (cycleSin < -ANIM_CONFIG.sprintFrameThreshold) { isSprintingSprite = true; sprintFlipY = 1; } }
 
         let currentHeadOffsetX = isJumping ? jumpHeadOffsetX : (isSprintingState ? ANIM_CONFIG.sprintHeadOffsetX : headOffsetX); let currentHeadOffsetY = isJumping ? jumpHeadOffsetY : (isSprintingState ? ANIM_CONFIG.sprintHeadOffsetY : headOffsetY);
-        let currentWpnOffsetX = isJumping ? jumpWpnOffsetX : (isSprintingState ? ANIM_CONFIG.sprintWpnOffsetX : 0); let currentWpnOffsetY = isJumping ? jumpWpnOffsetY : (isSprintingState ? ANIM_CONFIG.sprintWpnOffsetY : 0);
+        let currentWpnOffsetX = (isJumping ? jumpWpnOffsetX : (isSprintingState ? ANIM_CONFIG.sprintWpnOffsetX : 0)) - punchPullback; let currentWpnOffsetY = isJumping ? jumpWpnOffsetY : (isSprintingState ? ANIM_CONFIG.sprintWpnOffsetY : 0);
         let cycle = player.walkCycle || 0; let strength = player.walkStrength || 0; let relDir = player.isMoving ? (player.moveDir - player.baseAngle) : 0; let dirX = Math.cos(relDir); let dirY = Math.sin(relDir); let sidePenalty = Math.abs(dirY); 
         let legCycle = cycle + (sideMult === -1 ? Math.PI : 0);
 
@@ -120,6 +122,10 @@ export function drawPlayer(ctx, myTeam, onBeforeHead = null) {
             else if (activeWpn === 'sniper' && assets.images.weapon_sniper) { 
                 const wpnImg = assets.images.weapon_sniper; const drawWpnW = wpnImg.width * scaleFactor; const drawWpnH = wpnImg.height * scaleFactor; ctx.drawImage(wpnImg, -8, -(drawWpnH / 2) + 17, drawWpnW, drawWpnH); 
             }
+            else if (activeWpn === 'shotgun' && assets.images.weapon_shotgun) {
+                const wpnImg = assets.images.weapon_shotgun; const drawWpnW = wpnImg.width * scaleFactor; const drawWpnH = wpnImg.height * scaleFactor;
+                ctx.drawImage(wpnImg, -4, -(drawWpnH / 2) + 17, drawWpnW, drawWpnH);
+            }
             else if (activeWpn === 'grapple' && assets.images.gadget_grappler) { 
                 const wpnImg = assets.images.gadget_grappler; const drawWpnW = Math.round(wpnImg.width * scaleFactor); const drawWpnH = Math.round(wpnImg.height * scaleFactor); ctx.drawImage(wpnImg, -4, Math.round(-(drawWpnH / 2) + 17), drawWpnW, drawWpnH); 
             }
@@ -148,7 +154,7 @@ export function drawPlayer(ctx, myTeam, onBeforeHead = null) {
         ctx.restore();
 
         ctx.save(); ctx.rotate(player.baseAngle);
-        if (isSprintingState && assets.images.player_arm) {
+        if (isSprintingState && !isPunching && assets.images.player_arm) {
             let armImg = assets.images.player_arm; let aW = armImg.width * scaleFactor * ANIM_CONFIG.armScale; let aH = armImg.height * scaleFactor * ANIM_CONFIG.armScale;
             let armStrideMult = 1.0 - (sidePenalty * (1.0 - ANIM_CONFIG.armSideStrideMult)); let rawArm = Math.cos((cycle * ANIM_CONFIG.armSwingFreq) + ANIM_CONFIG.armPhaseOffset) * strength * armStrideMult; let moveX_Arm = rawArm * ANIM_CONFIG.armStrideX * dirX; let moveY_Arm = rawArm * ANIM_CONFIG.armStrideX * dirY; moveX_Arm = moveX_Arm > 0 ? moveX_Arm : moveX_Arm * ANIM_CONFIG.armBackwardMult;
             let armY = (ANIM_CONFIG.armStanceY * sideMult) + moveY_Arm; ctx.translate(ANIM_CONFIG.armOffsetX + moveX_Arm + baseOffsetX, armY + baseOffsetY); ctx.rotate(ANIM_CONFIG.armRotation * (Math.PI / 180));
@@ -177,15 +183,26 @@ export function drawPlayer(ctx, myTeam, onBeforeHead = null) {
             ctx.restore();
         }
 
-        ctx.save(); ctx.rotate(player.baseAngle);
-        if (baseImg) {
-            let tScale = 1.0; let tOffsetX = 0; let tOffsetY = 0;
-            if (isSprintingState) { if (isSprintingSprite) { tScale = ANIM_CONFIG.sprintTorsoScaleMult; tOffsetX = ANIM_CONFIG.sprintTorsoOffsetX; tOffsetY = ANIM_CONFIG.sprintTorsoOffsetY; baseImg = assets.images.player_sprint; } else { tScale = ANIM_CONFIG.sprintBaseTorsoScaleMult; tOffsetX = ANIM_CONFIG.sprintBaseTorsoOffsetX; tOffsetY = ANIM_CONFIG.sprintBaseTorsoOffsetY; } }
-            let drawBaseW = baseImg.width * scaleFactor * tScale; let drawBaseH = baseImg.height * scaleFactor * tScale;
-            ctx.save(); if (isSprintingSprite) { ctx.scale(1, sprintFlipY); } ctx.drawImage(baseImg, -(drawBaseW / 2) + baseOffsetX + tOffsetX, -(drawBaseH / 2) + baseOffsetY + tOffsetY, drawBaseW, drawBaseH); ctx.restore();
-            if (isSprintingState && assets.images.player_sprint_backpack) { let bpImg = assets.images.player_sprint_backpack; let bpW = bpImg.width * scaleFactor * ANIM_CONFIG.backpackScale; let bpH = bpImg.height * scaleFactor * ANIM_CONFIG.backpackScale; ctx.save(); ctx.translate(ANIM_CONFIG.backpackOffsetX, ANIM_CONFIG.backpackOffsetY); ctx.rotate(ANIM_CONFIG.backpackRotation * (Math.PI / 180)); ctx.drawImage(bpImg, -bpW / 2, -bpH / 2, bpW, bpH); ctx.restore(); }
+        if (isPunching) {
+            const pImg = assets.images.player_punch;
+            const drawPunchW = pImg.width * scaleFactor;
+            const drawPunchH = pImg.height * scaleFactor;
+            ctx.save();
+            ctx.rotate(player.angle);
+            ctx.scale(1, sideMult);
+            ctx.drawImage(pImg, -(drawPunchW / 2) + baseOffsetX, -(drawPunchH / 2) + baseOffsetY, drawPunchW, drawPunchH);
+            ctx.restore();
+        } else {
+            ctx.save(); ctx.rotate(player.baseAngle);
+            if (baseImg) {
+                let tScale = 1.0; let tOffsetX = 0; let tOffsetY = 0;
+                if (isSprintingState) { if (isSprintingSprite) { tScale = ANIM_CONFIG.sprintTorsoScaleMult; tOffsetX = ANIM_CONFIG.sprintTorsoOffsetX; tOffsetY = ANIM_CONFIG.sprintTorsoOffsetY; baseImg = assets.images.player_sprint; } else { tScale = ANIM_CONFIG.sprintBaseTorsoScaleMult; tOffsetX = ANIM_CONFIG.sprintBaseTorsoOffsetX; tOffsetY = ANIM_CONFIG.sprintBaseTorsoOffsetY; } }
+                let drawBaseW = baseImg.width * scaleFactor * tScale; let drawBaseH = baseImg.height * scaleFactor * tScale;
+                ctx.save(); if (isSprintingSprite) { ctx.scale(1, sprintFlipY); } ctx.drawImage(baseImg, -(drawBaseW / 2) + baseOffsetX + tOffsetX, -(drawBaseH / 2) + baseOffsetY + tOffsetY, drawBaseW, drawBaseH); ctx.restore();
+                if (isSprintingState && assets.images.player_sprint_backpack) { let bpImg = assets.images.player_sprint_backpack; let bpW = bpImg.width * scaleFactor * ANIM_CONFIG.backpackScale; let bpH = bpImg.height * scaleFactor * ANIM_CONFIG.backpackScale; ctx.save(); ctx.translate(ANIM_CONFIG.backpackOffsetX, ANIM_CONFIG.backpackOffsetY); ctx.rotate(ANIM_CONFIG.backpackRotation * (Math.PI / 180)); ctx.drawImage(bpImg, -bpW / 2, -bpH / 2, bpW, bpH); ctx.restore(); }
+            }
+            ctx.restore();
         }
-        ctx.restore();
 
         if (onBeforeHead) onBeforeHead(ctx, scale);
 
@@ -212,13 +229,15 @@ export function drawOtherPlayer(ctx, p, myTeam, onBeforeHead = null) {
 
     if (assets && assets.loaded === assets.total) {
         let isSneaking = p.isSneaking && assets.images.player_sneak; let isJumping = p.z > 0 && assets.images.player_jump; let isSprintingState = p.isSprinting && !isJumping && !p.isSliding; 
+        const isPunching = (p.punchTimer || 0) > 0 && assets.images.player_punch;
+        const punchPullback = isPunching ? Math.sin((p.punchTimer / 22) * Math.PI) * 16 : 0;
         let baseImg = assets.images.player_base; if (isSneaking) baseImg = assets.images.player_sneak; if (isJumping) baseImg = assets.images.player_jump;
         let isSprintingSprite = false; let sprintFlipY = 1;
         if (isSprintingState && assets.images.player_sprint) { let cycleSin = Math.sin(p.walkCycle || 0); if (cycleSin > ANIM_CONFIG.sprintFrameThreshold) { isSprintingSprite = true; sprintFlipY = -1; } else if (cycleSin < -ANIM_CONFIG.sprintFrameThreshold) { isSprintingSprite = true; sprintFlipY = 1; } }
 
         let baseAng = p.baseAngle !== undefined ? p.baseAngle : p.angle;
         let currentHeadOffsetX = isJumping ? jumpHeadOffsetX : (isSprintingState ? ANIM_CONFIG.sprintHeadOffsetX : headOffsetX); let currentHeadOffsetY = isJumping ? jumpHeadOffsetY : (isSprintingState ? ANIM_CONFIG.sprintHeadOffsetY : headOffsetY);
-        let currentWpnOffsetX = isJumping ? jumpWpnOffsetX : (isSprintingState ? ANIM_CONFIG.sprintWpnOffsetX : 0); let currentWpnOffsetY = isJumping ? jumpWpnOffsetY : (isSprintingState ? ANIM_CONFIG.sprintWpnOffsetY : 0);
+        let currentWpnOffsetX = (isJumping ? jumpWpnOffsetX : (isSprintingState ? ANIM_CONFIG.sprintWpnOffsetX : 0)) - punchPullback; let currentWpnOffsetY = isJumping ? jumpWpnOffsetY : (isSprintingState ? ANIM_CONFIG.sprintWpnOffsetY : 0);
 
         let cycle = p.walkCycle || 0; let strength = p.walkStrength || 0; let relDir = p.isMoving ? ((p.moveDir !== undefined ? p.moveDir : 0) - baseAng) : 0; let dirX = Math.cos(relDir); let dirY = Math.sin(relDir); let sidePenalty = Math.abs(dirY); 
         let legCycle = cycle + (sideMult === -1 ? Math.PI : 0);
@@ -252,6 +271,10 @@ export function drawOtherPlayer(ctx, p, myTeam, onBeforeHead = null) {
             else if (activeWpn === 'sniper' && assets.images.weapon_sniper) { 
                 const wpnImg = assets.images.weapon_sniper; const drawWpnW = wpnImg.width * scaleFactor; const drawWpnH = wpnImg.height * scaleFactor; ctx.drawImage(wpnImg, -8, -(drawWpnH / 2) + 17, drawWpnW, drawWpnH); 
             }
+            else if (activeWpn === 'shotgun' && assets.images.weapon_shotgun) {
+                const wpnImg = assets.images.weapon_shotgun; const drawWpnW = wpnImg.width * scaleFactor; const drawWpnH = wpnImg.height * scaleFactor;
+                ctx.drawImage(wpnImg, -4, -(drawWpnH / 2) + 17, drawWpnW, drawWpnH);
+            }
             else if (activeWpn === 'grapple' && assets.images.gadget_grappler) { 
                 const wpnImg = assets.images.gadget_grappler; const drawWpnW = Math.round(wpnImg.width * scaleFactor); const drawWpnH = Math.round(wpnImg.height * scaleFactor); ctx.drawImage(wpnImg, -4, Math.round(-(drawWpnH / 2) + 17), drawWpnW, drawWpnH); 
             }
@@ -284,7 +307,7 @@ export function drawOtherPlayer(ctx, p, myTeam, onBeforeHead = null) {
         ctx.restore();
 
         ctx.save(); ctx.rotate(baseAng);
-        if (isSprintingState && assets.images.player_arm) {
+        if (isSprintingState && !isPunching && assets.images.player_arm) {
             let armImg = assets.images.player_arm; let aW = armImg.width * scaleFactor * ANIM_CONFIG.armScale; let aH = armImg.height * scaleFactor * ANIM_CONFIG.armScale;
             let armStrideMult = 1.0 - (sidePenalty * (1.0 - ANIM_CONFIG.armSideStrideMult)); let rawArm = Math.cos((cycle * ANIM_CONFIG.armSwingFreq) + ANIM_CONFIG.armPhaseOffset) * strength * armStrideMult; let moveX_Arm = rawArm * ANIM_CONFIG.armStrideX * dirX; let moveY_Arm = rawArm * ANIM_CONFIG.armStrideX * dirY; moveX_Arm = moveX_Arm > 0 ? moveX_Arm : moveX_Arm * ANIM_CONFIG.armBackwardMult;
             let armY = (ANIM_CONFIG.armStanceY * sideMult) + moveY_Arm; ctx.translate(ANIM_CONFIG.armOffsetX + moveX_Arm + baseOffsetX, armY + baseOffsetY); ctx.rotate(ANIM_CONFIG.armRotation * (Math.PI / 180));
@@ -308,15 +331,26 @@ export function drawOtherPlayer(ctx, p, myTeam, onBeforeHead = null) {
             ctx.restore();
         }
 
-        ctx.save(); ctx.rotate(baseAng);
-        if (baseImg) {
-            let tScale = 1.0; let tOffsetX = 0; let tOffsetY = 0;
-            if (isSprintingState) { if (isSprintingSprite) { tScale = ANIM_CONFIG.sprintTorsoScaleMult; tOffsetX = ANIM_CONFIG.sprintTorsoOffsetX; tOffsetY = ANIM_CONFIG.sprintTorsoOffsetY; baseImg = assets.images.player_sprint; } else { tScale = ANIM_CONFIG.sprintBaseTorsoScaleMult; tOffsetX = ANIM_CONFIG.sprintBaseTorsoOffsetX; tOffsetY = ANIM_CONFIG.sprintBaseTorsoOffsetY; } }
-            let drawBaseW = baseImg.width * scaleFactor * tScale; let drawBaseH = baseImg.height * scaleFactor * tScale;
-            ctx.save(); if (isSprintingSprite) { ctx.scale(1, sprintFlipY); } ctx.drawImage(baseImg, -(drawBaseW / 2) + baseOffsetX + tOffsetX, -(drawBaseH / 2) + baseOffsetY + tOffsetY, drawBaseW, drawBaseH); ctx.restore();
-            if (isSprintingState && assets.images.player_sprint_backpack) { let bpImg = assets.images.player_sprint_backpack; let bpW = bpImg.width * scaleFactor * ANIM_CONFIG.backpackScale; let bpH = bpImg.height * scaleFactor * ANIM_CONFIG.backpackScale; ctx.save(); ctx.translate(ANIM_CONFIG.backpackOffsetX, ANIM_CONFIG.backpackOffsetY); ctx.rotate(ANIM_CONFIG.backpackRotation * (Math.PI / 180)); ctx.drawImage(bpImg, -bpW / 2, -bpH / 2, bpW, bpH); ctx.restore(); }
+        if (isPunching) {
+            const pImg = assets.images.player_punch;
+            const drawPunchW = pImg.width * scaleFactor;
+            const drawPunchH = pImg.height * scaleFactor;
+            ctx.save();
+            ctx.rotate(p.angle);
+            ctx.scale(1, sideMult);
+            ctx.drawImage(pImg, -(drawPunchW / 2) + baseOffsetX, -(drawPunchH / 2) + baseOffsetY, drawPunchW, drawPunchH);
+            ctx.restore();
+        } else {
+            ctx.save(); ctx.rotate(baseAng);
+            if (baseImg) {
+                let tScale = 1.0; let tOffsetX = 0; let tOffsetY = 0;
+                if (isSprintingState) { if (isSprintingSprite) { tScale = ANIM_CONFIG.sprintTorsoScaleMult; tOffsetX = ANIM_CONFIG.sprintTorsoOffsetX; tOffsetY = ANIM_CONFIG.sprintTorsoOffsetY; baseImg = assets.images.player_sprint; } else { tScale = ANIM_CONFIG.sprintBaseTorsoScaleMult; tOffsetX = ANIM_CONFIG.sprintBaseTorsoOffsetX; tOffsetY = ANIM_CONFIG.sprintBaseTorsoOffsetY; } }
+                let drawBaseW = baseImg.width * scaleFactor * tScale; let drawBaseH = baseImg.height * scaleFactor * tScale;
+                ctx.save(); if (isSprintingSprite) { ctx.scale(1, sprintFlipY); } ctx.drawImage(baseImg, -(drawBaseW / 2) + baseOffsetX + tOffsetX, -(drawBaseH / 2) + baseOffsetY + tOffsetY, drawBaseW, drawBaseH); ctx.restore();
+                if (isSprintingState && assets.images.player_sprint_backpack) { let bpImg = assets.images.player_sprint_backpack; let bpW = bpImg.width * scaleFactor * ANIM_CONFIG.backpackScale; let bpH = bpImg.height * scaleFactor * ANIM_CONFIG.backpackScale; ctx.save(); ctx.translate(ANIM_CONFIG.backpackOffsetX, ANIM_CONFIG.backpackOffsetY); ctx.rotate(ANIM_CONFIG.backpackRotation * (Math.PI / 180)); ctx.drawImage(bpImg, -bpW / 2, -bpH / 2, bpW, bpH); ctx.restore(); }
+            }
+            ctx.restore();
         }
-        ctx.restore();
 
         if (onBeforeHead) onBeforeHead(ctx, scale);
 

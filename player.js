@@ -22,7 +22,7 @@ export const player = {
     grapple: { state: 'idle', x: 0, y: 0, angle: 0, length: 0, startX: 0, startY: 0, zipTargetX: 0, zipTargetY: 0, anchorStartTime: 0, pendingZip: null },
     isGrappling: false, stamina: 100, z: 0, isJumping: false, isSprinting: false, 
     sprintDx: 0, sprintDy: 0, jumpBoost: 1.0, lastSafeX: -1000, lastSafeY: -1000,
-    kills: 0, deaths: 0, ping: 0, elevation: 0 
+    kills: 0, deaths: 0, ping: 0, elevation: 0, punchTimer: 0
 };
 
 let lastSpaceTime = 0; const SPACE_COOLDOWN = 1000; 
@@ -59,6 +59,7 @@ export function refillGrenades() {
 export function resetPlayer() {
     const spawn = getMapSpawn(); 
     player.x = spawn.x; player.y = spawn.y; player.hp = player.maxHp;
+    player.punchTimer = 0;
     player.weapon = player.loadout.primary; player.angle = 0; player.baseAngle = 0;
     player.isScoping = false; player.isSliding = false; player.flashEndTime = 0;
     player.grapple.state = 'idle'; player.isGrappling = false;

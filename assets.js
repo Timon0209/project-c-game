@@ -1,6 +1,7 @@
 // assets.js
 const imageFiles = {
     player_base: 'assets/img/player_base.png',
+    player_punch: 'assets/img/player_punch.png',
     player_head: 'assets/img/player_head.png',
     player_sneak: 'assets/img/player_sneak.png',
     player_jump: 'assets/img/player_jump.png',
@@ -52,7 +53,9 @@ const imageFiles = {
     grenade_smoke: 'assets/img/grenade_smoke.png',
     gadget_shield: 'assets/img/gadget_shield.png',
     gadget_shield_deployed: 'assets/img/gadget_shield_deployed.png',
-    muzzle_flash: 'assets/img/muzzle_flash.png'
+    muzzle_flash: 'assets/img/muzzle_flash.png',
+    weapon_shotgun: 'assets/img/weapon_shotgun.png',
+    muzzle_flash_shotgun: 'assets/img/muzzle_flash_shotgun.png'
 };
 
 export const assets = { images: {}, loaded: 0, total: Object.keys(imageFiles).length };

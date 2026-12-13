@@ -5,9 +5,10 @@ export const GAME_CONFIG = {
     COVER_SAFE_DISTANCE: 100, 
     BLAST_RADIUS: 150, 
     SMOKE_RADIUS: 150, 
-    MELEE_DAMAGE: 75, 
-    MELEE_RANGE: 100, 
-    MELEE_COOLDOWN: 350, 
+    MELEE_DAMAGE: 50,
+    MELEE_RANGE: 68,
+    MELEE_COOLDOWN: 450,
+    MELEE_ARC: Math.PI / 5,
     HEADSHOT_MULTIPLIER: 1.5,
     MAX_TOTAL_GRENADES: 3
 }; 
@@ -34,6 +35,12 @@ export const WEAPONS = {
         damage: 85, speed: 120, fireRate: 1500, reloadTime: 2500, 
         maxAmmo: 5, semiAuto: true, spread: 0.01, penetration: 150,
         falloffStart: 2500, falloffEnd: 3000, minDamageMult: 1.0 
+    },
+    'shotgun': {
+        damage: 13, pellets: 8, speed: 65, fireRate: 850,
+        reloadTime: 420, shellReload: true,
+        maxAmmo: 6, semiAuto: true, spread: 0.24, penetration: 10,
+        falloffStart: 180, falloffEnd: 480, minDamageMult: 0.25, maxRange: 650
     } 
 };
 

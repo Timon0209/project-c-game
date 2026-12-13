@@ -73,7 +73,8 @@ export function updateTerminalHUD() {
     const wpnData = WEAPONS[player.loadout.primary];
     if (wpnData) {
         const rpm = Math.round(60000 / wpnData.fireRate);
-        subWpn.innerText = `DMG: ${wpnData.damage} | CAP: ${wpnData.maxAmmo} | RPM: ${rpm}`;
+        const dmgStr = wpnData.pellets ? `${wpnData.damage}x${wpnData.pellets}` : `${wpnData.damage}`;
+        subWpn.innerText = `DMG: ${dmgStr} | CAP: ${wpnData.maxAmmo} | RPM: ${rpm}`;
     }
 
     const tac1 = player.grenadeInventory.primary.type ? player.grenadeInventory.primary.type.toUpperCase() : 'NONE';
@@ -194,6 +195,7 @@ export function initUI(socket, onDeploy) {
                     printLine(" 2. LOADOUT CONFIGURATION", "succ");
                     printLine(`    rifle [R]         - SELECT PRIMARY`, "sys"); 
                     printLine(`    sniper [S]        - SELECT PRIMARY`, "sys"); 
+                    printLine(`    shotgun [SG]      - SELECT PRIMARY`, "sys");
                     printLine(`    pistol [P]        - SELECT SECONDARY`, "sys");
                     printLine(`    tac1 [type]       - SET PRIMARY GRENADE (explosive, smoke, flashbang)`, "sys"); 
                     printLine(`    tac2 [type]       - SET SECONDARY GRENADE (explosive, smoke, flashbang)`, "sys");
@@ -226,8 +228,9 @@ export function initUI(socket, onDeploy) {
                     else { socket.emit('joinRoom', args[1]); }
                     break;
 
-                case 'rifle': case 'r': case 'sniper': case 's': 
-                    player.loadout.primary = cmd === 'r' ? 'rifle' : (cmd === 's' ? 'sniper' : cmd); printLine(`[OK] PRIMARY WEAPON LOCKED: ${player.loadout.primary.toUpperCase()}`, "succ"); updateTerminalHUD(); break;
+                case 'rifle': case 'r': case 'sniper': case 's': case 'shotgun': case 'sg':
+                    player.loadout.primary = cmd === 'r' ? 'rifle' : (cmd === 's' ? 'sniper' : (cmd === 'sg' ? 'shotgun' : cmd));
+                    printLine(`[OK] PRIMARY WEAPON LOCKED: ${player.loadout.primary.toUpperCase()}`, "succ"); updateTerminalHUD(); break;
                 case 'pistol': case 'p': 
                     player.loadout.secondary = 'pistol'; printLine(`[OK] SECONDARY WEAPON LOCKED: PISTOL`, "succ"); updateTerminalHUD(); break;
                 

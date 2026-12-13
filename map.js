@@ -7,6 +7,9 @@ import { state } from './state.js';
 
 const waterBufferCanvas = document.createElement('canvas');
 const waterBufferCtx = waterBufferCanvas.getContext('2d');
+const staticMapCanvas = document.createElement('canvas');
+const staticMapCtx = staticMapCanvas.getContext('2d');
+let cachedMapKey = '';
 
 const WATER_OUTLINE_COLOR = '#151b1e';
 const WATER_OUTLINE_TB = 6;
@@ -162,10 +165,9 @@ function pickDetailIndex(seedX, seedY) {
     return others[Math.floor((roll - 1) / 10)];
 }
 
-function drawWallEdgeDetails(ctx, w, tileSize, detailImages, sw, sh) {
+function drawWallEdgeDetails(ctx, w, tileSize, detailImages) {
     const underWall = tileSize * DETAIL_WALL_UNDER;
     const maxDist = tileSize * DETAIL_WALL_SPREAD;
-    const pad = maxDist + tileSize;
 
     const edges = [
         { x: w.x, y: w.y, len: w.width, horizontal: true, nx: 0, ny: -1, angle: -Math.PI / 2 },
@@ -176,25 +178,10 @@ function drawWallEdgeDetails(ctx, w, tileSize, detailImages, sw, sh) {
 
     for (let eIdx = 0; eIdx < edges.length; eIdx++) {
         const edge = edges[eIdx];
-        let visStart;
-        let visEnd;
-
-        if (edge.horizontal) {
-            if (edge.y + pad < camera.y || edge.y - pad > camera.y + sh) continue;
-            visStart = Math.max(0, camera.x - pad - edge.x);
-            visEnd = Math.min(edge.len, camera.x + sw + pad - edge.x);
-        } else {
-            if (edge.x + pad < camera.x || edge.x - pad > camera.x + sw) continue;
-            visStart = Math.max(0, camera.y - pad - edge.y);
-            visEnd = Math.min(edge.len, camera.y + sh + pad - edge.y);
-        }
-        if (visEnd <= visStart) continue;
-
-        const startIdx = Math.floor(visStart / DETAIL_WALL_STEP);
-        const endIdx = Math.ceil(visEnd / DETAIL_WALL_STEP);
+        const endIdx = Math.ceil(edge.len / DETAIL_WALL_STEP);
         const edgeSeed = Math.floor(w.x) * 13 + Math.floor(w.y) * 31 + eIdx * 997;
 
-        for (let i = startIdx; i <= endIdx; i++) {
+        for (let i = 0; i <= endIdx; i++) {
             const along = i * DETAIL_WALL_STEP +
                 (getHash(i + edgeSeed, eIdx + 17, 1000) / 1000) * DETAIL_WALL_STEP;
             if (along < 0 || along > edge.len) continue;
@@ -227,14 +214,12 @@ function drawWaterCorner(ctx, img, x, y, size, angle) {
     ctx.restore();
 }
 
-function drawBaseStrip(ctx, x, y, width, height, tileSize, baseImages, sw, sh) {
+function drawBaseStrip(ctx, x, y, width, height, tileSize, baseImages) {
     const x1 = Math.max(0, x);
     const y1 = Math.max(0, y);
     const x2 = Math.min(currentMapWidth, x + width);
     const y2 = Math.min(currentMapHeight, y + height);
     if (x2 <= x1 || y2 <= y1) return;
-
-    if (x2 < camera.x || x1 > camera.x + sw || y2 < camera.y || y1 > camera.y + sh) return;
 
     ctx.save();
     ctx.beginPath();
@@ -256,6 +241,67 @@ function drawBaseStrip(ctx, x, y, width, height, tileSize, baseImages, sw, sh) {
     }
 
     ctx.restore();
+}
+
+function bakeStaticMap(midImages, baseImages, detailImages) {
+    staticMapCanvas.width = currentMapWidth;
+    staticMapCanvas.height = currentMapHeight;
+    staticMapCtx.imageSmoothingEnabled = false;
+
+    const tileSize = midImages[0].width * 4;
+    const cols = Math.ceil(currentMapWidth / tileSize);
+    const rows = Math.ceil(currentMapHeight / tileSize);
+
+    // LAYER 1: MID-TILES
+    for (let c = 0; c <= cols; c++) {
+        for (let r = 0; r <= rows; r++) {
+            const drawX = c * tileSize;
+            const drawY = r * tileSize;
+            const variant = getHash(c, r, 3);
+            const angle = getHash(c + 5000, r + 5000, 4) * (Math.PI / 2);
+
+            staticMapCtx.save();
+            staticMapCtx.translate(Math.round(drawX + tileSize / 2), Math.round(drawY + tileSize / 2));
+            staticMapCtx.rotate(angle);
+            staticMapCtx.drawImage(midImages[variant], -tileSize / 2, -tileSize / 2, tileSize, tileSize);
+            staticMapCtx.restore();
+        }
+    }
+
+    // LAYER 2: BASE-TILES
+    for (const w of walls) {
+        drawBaseStrip(staticMapCtx, w.x, w.y - tileSize, w.width, tileSize, tileSize, baseImages);
+        drawBaseStrip(staticMapCtx, w.x, w.y + w.height, w.width, tileSize, tileSize, baseImages);
+        drawBaseStrip(staticMapCtx, w.x - tileSize, w.y, tileSize, w.height, tileSize, baseImages);
+        drawBaseStrip(staticMapCtx, w.x + w.width, w.y, tileSize, w.height, tileSize, baseImages);
+
+        drawBaseStrip(staticMapCtx, w.x - tileSize, w.y - tileSize, tileSize, tileSize, tileSize, baseImages);
+        drawBaseStrip(staticMapCtx, w.x + w.width, w.y - tileSize, tileSize, tileSize, tileSize, baseImages);
+        drawBaseStrip(staticMapCtx, w.x - tileSize, w.y + w.height, tileSize, tileSize, tileSize, baseImages);
+        drawBaseStrip(staticMapCtx, w.x + w.width, w.y + w.height, tileSize, tileSize, tileSize, baseImages);
+    }
+
+    // LAYER 2.5: BODEN-DETAILS
+    for (let c = 0; c <= cols; c++) {
+        for (let r = 0; r <= rows; r++) {
+            if (getHash(c + 7000, r + 7000, 1000) / 1000 < DETAIL_CHANCE_OPEN) {
+                const img = detailImages[pickDetailIndex(c + 8000, r + 8000)];
+                const angle = getHash(c + 9000, r + 9000, 4) * (Math.PI / 2);
+                const dw = img.width * 4;
+                const dh = img.height * 4;
+
+                staticMapCtx.save();
+                staticMapCtx.translate(Math.round(c * tileSize + tileSize / 2), Math.round(r * tileSize + tileSize / 2));
+                staticMapCtx.rotate(angle);
+                staticMapCtx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+                staticMapCtx.restore();
+            }
+        }
+    }
+
+    for (const w of walls) {
+        drawWallEdgeDetails(staticMapCtx, w, tileSize, detailImages);
+    }
 }
 
 export function drawMap(ctx) {
@@ -287,75 +333,25 @@ export function drawMap(ctx) {
         return;
     }
 
-    const tileSize = midImages[0].width * 4;
-
-    const startCol = Math.floor(camera.x / tileSize);
-    const endCol = startCol + Math.ceil(sw / tileSize) + 1;
-    const startRow = Math.floor(camera.y / tileSize);
-    const endRow = startRow + Math.ceil(sh / tileSize) + 1;
-
-    // LAYER 1: MID-TILES (Basisfläche)
-    for (let c = startCol; c <= endCol; c++) {
-        for (let r = startRow; r <= endRow; r++) {
-            const drawX = c * tileSize;
-            const drawY = r * tileSize;
-
-            if (drawX >= -tileSize && drawX <= currentMapWidth && drawY >= -tileSize && drawY <= currentMapHeight) {
-                const variant = getHash(c, r, 3);
-                const rotationStep = getHash(c + 5000, r + 5000, 4);
-                const angle = rotationStep * (Math.PI / 2);
-
-                ctx.save();
-                ctx.translate(Math.round(drawX + tileSize / 2), Math.round(drawY + tileSize / 2));
-                ctx.rotate(angle);
-                ctx.drawImage(midImages[variant], -tileSize / 2, -tileSize / 2, tileSize, tileSize);
-                ctx.restore();
-            }
-        }
+    const mapKey = `${state.currentMapName || ''}|${currentMapWidth}x${currentMapHeight}|${walls.length}`;
+    if (cachedMapKey !== mapKey) {
+        bakeStaticMap(midImages, baseImages, detailImages);
+        cachedMapKey = mapKey;
     }
 
-    // LAYER 2: BASE-TILES (Direkt bündig an den Wänden, einheitlich ausgerichtet)
-    const visibleWalls = walls.filter(w =>
-        w.x < camera.x + sw + tileSize && w.x + w.width > camera.x - tileSize &&
-        w.y < camera.y + sh + tileSize && w.y + w.height > camera.y - tileSize
-    );
-
-    for (const w of visibleWalls) {
-        drawBaseStrip(ctx, w.x, w.y - tileSize, w.width, tileSize, tileSize, baseImages, sw, sh);
-        drawBaseStrip(ctx, w.x, w.y + w.height, w.width, tileSize, tileSize, baseImages, sw, sh);
-        drawBaseStrip(ctx, w.x - tileSize, w.y, tileSize, w.height, tileSize, baseImages, sw, sh);
-        drawBaseStrip(ctx, w.x + w.width, w.y, tileSize, w.height, tileSize, baseImages, sw, sh);
-
-        drawBaseStrip(ctx, w.x - tileSize, w.y - tileSize, tileSize, tileSize, tileSize, baseImages, sw, sh);
-        drawBaseStrip(ctx, w.x + w.width, w.y - tileSize, tileSize, tileSize, tileSize, baseImages, sw, sh);
-        drawBaseStrip(ctx, w.x - tileSize, w.y + w.height, tileSize, tileSize, tileSize, baseImages, sw, sh);
-        drawBaseStrip(ctx, w.x + w.width, w.y + w.height, tileSize, tileSize, tileSize, baseImages, sw, sh);
+    if (camera.x < 0 || camera.y < 0 || camera.x + sw > currentMapWidth || camera.y + sh > currentMapHeight) {
+        ctx.fillStyle = mapTheme.bg;
+        ctx.fillRect(camera.x, camera.y, sw, sh);
     }
 
-    // LAYER 2.5: BODEN-DETAILS (Sehr selten frei, gehäuft & nach außen gerichtet an Wänden)
-    for (let c = startCol; c <= endCol; c++) {
-        for (let r = startRow; r <= endRow; r++) {
-            const drawX = c * tileSize;
-            const drawY = r * tileSize;
-            if (drawX < -tileSize || drawX > currentMapWidth || drawY < -tileSize || drawY > currentMapHeight) continue;
-
-            if (getHash(c + 7000, r + 7000, 1000) / 1000 < DETAIL_CHANCE_OPEN) {
-                const img = detailImages[pickDetailIndex(c + 8000, r + 8000)];
-                const angle = getHash(c + 9000, r + 9000, 4) * (Math.PI / 2);
-                const dw = img.width * 4;
-                const dh = img.height * 4;
-
-                ctx.save();
-                ctx.translate(Math.round(drawX + tileSize / 2), Math.round(drawY + tileSize / 2));
-                ctx.rotate(angle);
-                ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
-                ctx.restore();
-            }
-        }
-    }
-
-    for (const w of visibleWalls) {
-        drawWallEdgeDetails(ctx, w, tileSize, detailImages, sw, sh);
+    const sx = Math.max(0, Math.floor(camera.x));
+    const sy = Math.max(0, Math.floor(camera.y));
+    const ex = Math.min(currentMapWidth, Math.ceil(camera.x + sw));
+    const ey = Math.min(currentMapHeight, Math.ceil(camera.y + sh));
+    const cw = ex - sx;
+    const ch = ey - sy;
+    if (cw > 0 && ch > 0) {
+        ctx.drawImage(staticMapCanvas, sx, sy, cw, ch, sx, sy, cw, ch);
     }
 
     // LAYER 3: WASSER (Offscreen-Maske mit Wasser_Edge + source-atop für Effekte & Stroke)

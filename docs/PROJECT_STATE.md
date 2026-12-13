@@ -1,6 +1,6 @@
 # Project C – Project State
 
-- **Aktuelle Version / Tag:** `v0.83`
+- **Aktuelle Version / Tag:** `v0.84`
 - **Repository:** `https://github.com/Timon0209/project-c-game`
 - **Tech-Stack:** Node.js (`server.js`, Express, Socket.io), HTML5 Canvas / ES Modules, Web Audio API, VS Code
 - **Letzte Änderung:** Vollständige Sichtung der bisherigen Codebasis inkl. `camera.js`, `collision.js`, `assets.js` und `audioEngine.js`

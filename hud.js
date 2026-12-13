@@ -183,9 +183,11 @@ export function drawHUD(ctx, canvas, player, state, mouse, camera, hitmarkers, d
         ctx.fillStyle = "rgba(0, 0, 0, 0.6)"; ctx.fillRect(barX, barY, barW, barH); 
         ctx.fillStyle = "#fd1a00"; ctx.fillRect(barX, barY, barW * progress, barH); 
         
-        ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
-        ctx.fillRect(barX + barW * 0.3, barY, 2, barH); 
-        ctx.fillRect(barX + barW * 0.6, barY, 2, barH); 
+        if (!WEAPONS[player.weapon].shellReload) {
+            ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+            ctx.fillRect(barX + barW * 0.3, barY, 2, barH);
+            ctx.fillRect(barX + barW * 0.6, barY, 2, barH);
+        }
     }
 
     // ==========================================

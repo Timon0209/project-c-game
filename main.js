@@ -6,7 +6,7 @@ import { drawPlayer, drawOtherPlayer, drawGrappleRope, drawZipline } from './pla
 import { drawMap } from './map.js';
 import { shoot, updateProjectiles, drawProjectiles, reload, cancelReload, getAmmo, getIsReloading, getReloadProgress, resetAmmo, addForeignTracer, getCurrentSpread, hitmarkers, wallHoles, getBarrelPosition, clearProjectiles } from './projectiles.js';
 import { throwGrenade, updateGrenades, drawGrenades, resetGrenades, throwForeignGrenade, explosions, smokeClouds, fireZones } from './grenades.js';
-import { meleeAttack, updateMelee, drawMelee, resetMelee, addForeignSlash } from './melee.js';
+import { meleeAttack, updateMelee, drawMelee, resetMelee, addForeignSlash, PUNCH_DURATION } from './melee.js';
 import { shield, drawShield } from './shield.js';
 import { drawVision } from './vision.js';
 import { state } from './state.js';
@@ -278,10 +278,11 @@ socket.on('enemyShot', (data) => {
     
     let soundName = 'rifle_fire';
     if (data.weapon === 'pistol') soundName = 'pistol_fire';
-    if (data.weapon === 'sniper') soundName = 'sniper_fire';
+    if (data.weapon === 'sniper' || data.weapon === 'shotgun') soundName = 'sniper_fire';
     
     playSound(soundName, data.startX, data.startY, { 
         volume: 0.7, 
+        pitch: data.weapon === 'shotgun' ? 0.8 : 1.0,
         pitchRandomness: 0.06, 
         useReverb: true 
     });
@@ -295,15 +296,16 @@ socket.on('enemyShot', (data) => {
         });
     }, 70 + Math.random() * 30);
 
+    const rays = Array.isArray(data.pellets) ? data.pellets : [{ finalAngle: data.finalAngle, maxDist: data.maxDist }];
     if (!state.isDead) {
-        const endX = data.startX + Math.cos(data.finalAngle) * (data.maxDist || 2000);
-        const endY = data.startY + Math.sin(data.finalAngle) * (data.maxDist || 2000);
-        
-        const distToMe = distToSegment(player.x, player.y, data.startX, data.startY, endX, endY);
-        
-        if (distToMe <= player.radius + 15) {
-            const angleFromAttacker = Math.atan2(data.startY - player.y, data.startX - player.x);
-            damageIndicators.push({ angle: angleFromAttacker, life: 90, maxLife: 90 }); 
+        for (const r of rays) {
+            const endX = data.startX + Math.cos(r.finalAngle) * (r.maxDist || 2000);
+            const endY = data.startY + Math.sin(r.finalAngle) * (r.maxDist || 2000);
+            if (distToSegment(player.x, player.y, data.startX, data.startY, endX, endY) <= player.radius + 15) {
+                const angleFromAttacker = Math.atan2(data.startY - player.y, data.startX - player.x);
+                damageIndicators.push({ angle: angleFromAttacker, life: 90, maxLife: 90 });
+                break;
+            }
         }
     }
 
@@ -351,7 +353,18 @@ socket.on('enemyReload', (data) => {
 });
 
 socket.on('enemyGrenade', (data) => { throwForeignGrenade(data); });
-socket.on('enemyMelee', (data) => { addForeignSlash(data); });
+socket.on('enemyMelee', (data) => {
+    addForeignSlash(data);
+    if (data.senderId && state.serverPlayers[data.senderId]) {
+        state.serverPlayers[data.senderId].punchTimer = PUNCH_DURATION;
+    }
+    playSound(data.hit ? 'door_kick' : 'jump', data.x, data.y, {
+        volume: data.hit ? 0.65 : 0.35,
+        pitch: data.hit ? 1.25 : 1.5,
+        pitchRandomness: 0.1,
+        maxDist: 900
+    });
+});
 socket.on('wallDamaged', (data) => { damageWall(data.index, data.damage); });
 
 const handleFlashbang = (x, y, team, senderId) => { socket.emit('flashbangDetonated', { x, y, team, senderId }); };
@@ -501,6 +514,8 @@ function update() {
 
     if (player.muzzleFlash > 0) player.muzzleFlash--;
     for (const id in state.serverPlayers) { if (state.serverPlayers[id].muzzleFlash > 0) state.serverPlayers[id].muzzleFlash--; }
+    if (player.punchTimer > 0) player.punchTimer--;
+    for (const id in state.serverPlayers) { if (state.serverPlayers[id].punchTimer > 0) state.serverPlayers[id].punchTimer--; }
     
     const combinedWallsForGrenades = [...walls];
     for (const e of elevations) { combinedWallsForGrenades.push({ x: e.x, y: e.y, width: e.width, height: e.height, isLow: true, elevation: 1 }); }
@@ -727,7 +742,8 @@ function update() {
     
     if (!(shield.isToggling || (shield.isEquipped && isActionPressed('sneak'))) && player.weapon !== 'grapple' && !state.isPlanting) {
         const wpn = WEAPONS[player.weapon];
-        if (wpn && (wpn.semiAuto ? (mouse.leftDown && !lastLeftClickState) : mouse.leftDown) && !getIsReloading()) {
+        const canFireDuringReload = !getIsReloading() || (wpn && wpn.shellReload && getAmmo(player.weapon) > 0);
+        if (wpn && player.punchTimer <= 0 && (wpn.semiAuto ? (mouse.leftDown && !lastLeftClickState) : mouse.leftDown) && canFireDuringReload) {
             const onHitWall = (wIndex, dmg) => socket.emit('damageWall', wIndex, dmg);
             const shotData = shoot(player, state.serverPlayers, socket.id, walls, shield, onHitPlayer, onHitShield, onHitWall, state.myTeam);
             if (shotData) {
@@ -739,6 +755,9 @@ function update() {
                 socket.emit('fireShot', shotData);
                 player.muzzleFlash = 3;
             }
+        } else if (player.weapon === 'hands' && mouse.leftDown && !lastLeftClickState && player.grapple.state === 'idle') {
+            const meleeData = meleeAttack(player, state.serverPlayers, socket.id, onHitPlayer, state.myTeam);
+            if (meleeData) socket.emit('swingMelee', meleeData);
         } else if (player.weapon === 'tactical') { 
             const inv = player.grenadeInventory;
             let scale = 1; if (player.z > 0) scale = 1 + (player.z / 20) * 0.1; else if (player.isSliding || isActionPressed('sneak')) scale = 0.85;
@@ -987,16 +1006,18 @@ function draw() {
         drawPlayer(ctx, state.myTeam, (c, sc) => drawAirborneBlood(c, socket.id, player.x, player.y, sc)); ctx.restore(); 
     }
     
-    if (player.muzzleFlash > 0 && assets.images.muzzle_flash && WEAPONS[player.weapon]) {
-        const bp = getBarrelPosition(player); const mImg = assets.images.muzzle_flash; const mScale = 1.28 + Math.random() * 0.32; 
+    const localFlashImg = (player.weapon === 'shotgun' && assets.images.muzzle_flash_shotgun) ? assets.images.muzzle_flash_shotgun : assets.images.muzzle_flash;
+    if (player.muzzleFlash > 0 && localFlashImg && WEAPONS[player.weapon]) {
+        const bp = getBarrelPosition(player); const mImg = localFlashImg; const mScale = 1.28 + Math.random() * 0.32;
         ctx.save(); ctx.translate(bp.x, bp.y); ctx.rotate(player.angle); ctx.globalAlpha = player.muzzleFlash / 3;
         ctx.drawImage(mImg, 0, -mImg.height * mScale / 2, mImg.width * mScale, mImg.height * mScale); ctx.restore();
     }
 
     for (const id in state.serverPlayers) {
         const sp = state.serverPlayers[id];
-        if (sp.muzzleFlash > 0 && assets.images.muzzle_flash) {
-            const bp = getBarrelPosition(sp); const mImg = assets.images.muzzle_flash; const mScale = 1.28 + Math.random() * 0.32; 
+        const otherFlashImg = (sp.weapon === 'shotgun' && assets.images.muzzle_flash_shotgun) ? assets.images.muzzle_flash_shotgun : assets.images.muzzle_flash;
+        if (sp.muzzleFlash > 0 && otherFlashImg) {
+            const bp = getBarrelPosition(sp); const mImg = otherFlashImg; const mScale = 1.28 + Math.random() * 0.32;
             ctx.save(); ctx.translate(bp.x, bp.y); ctx.rotate(sp.angle); ctx.globalAlpha = sp.muzzleFlash / 3;
             ctx.drawImage(mImg, 0, -mImg.height * mScale / 2, mImg.width * mScale, mImg.height * mScale); ctx.restore();
         }
