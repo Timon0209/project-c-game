@@ -4,6 +4,7 @@ import { assets } from './assets.js';
 import { camera } from './camera.js';
 import { player } from './player.js';
 import { state } from './state.js';
+import { MAPS } from './maps.js';
 
 const waterBufferCanvas = document.createElement('canvas');
 const waterBufferCtx = waterBufferCanvas.getContext('2d');
@@ -460,4 +461,227 @@ export function drawMap(ctx) {
 
         ctx.drawImage(waterBufferCanvas, 0, 0, pw, ph, px, py, pw, ph);
     }
+}
+
+// --- HOHE PARALLAX-EBENE (DECKEN-SILHOUETTEN) ---
+const overheadCanvas = document.createElement('canvas');
+const overheadCtx = overheadCanvas.getContext('2d');
+let cachedOverheadKey = '';
+let overheadItems = [];
+
+const OVERHEAD_DEPTH_MAIN = 1;
+const OVERHEAD_DEPTH_HIGH = 1;
+const OVERHEAD_ALPHA = 0.96;
+const OVERHEAD_FADE_INNER = 36;
+const OVERHEAD_FADE_OUTER = 95;
+const OVERHEAD_COLOR_FILL = '#060808';
+
+function buildOverheadStructures() {
+    overheadItems = [];
+
+    const mapDef = MAPS[state.currentMapName];
+    if (mapDef && Array.isArray(mapDef.overhead)) {
+        for (const item of mapDef.overhead) {
+            overheadItems.push({ depth: OVERHEAD_DEPTH_MAIN, ...item });
+        }
+    }
+
+    const highWalls = walls.filter(w => !w.isLow && !w.type);
+    const spanStep = 180;
+
+    for (let i = 0; i < highWalls.length; i++) {
+        const w = highWalls[i];
+        const isHoriz = w.width >= w.height;
+        const seedBase = Math.floor(w.x) * 19 + Math.floor(w.y) * 37 + i * 101;
+
+        overheadItems.push({
+            x: w.x, y: w.y, w: w.width, h: w.height,
+            depth: OVERHEAD_DEPTH_MAIN
+        });
+
+        const longLen = isHoriz ? w.width : w.height;
+        if (longLen >= 80) {
+            const ledgeCount = Math.min(8, Math.max(1, Math.floor(longLen / 140)));
+            for (let k = 0; k < ledgeCount; k++) {
+                const s = seedBase + k * 43;
+                if (getHash(s, 11, 100) >= 85) continue;
+
+                const side = getHash(s, 17, 2) === 0 ? -1 : 1;
+                const protrude = 10 + getHash(s, 23, 18);
+                const segLen = Math.min(longLen * 0.5, 45 + getHash(s, 29, 85));
+                const along = ((k + 0.5) / ledgeCount) * longLen - segLen / 2;
+
+                if (isHoriz) {
+                    const lx = Math.max(w.x, Math.min(w.x + w.width - segLen, w.x + along));
+                    const ly = side < 0 ? w.y - protrude : w.y + w.height;
+                    overheadItems.push({
+                        x: lx, y: ly, w: segLen, h: protrude,
+                        depth: OVERHEAD_DEPTH_MAIN
+                    });
+                } else {
+                    const lx = side < 0 ? w.x - protrude : w.x + w.width;
+                    const ly = Math.max(w.y, Math.min(w.y + w.height - segLen, w.y + along));
+                    overheadItems.push({
+                        x: lx, y: ly, w: protrude, h: segLen,
+                        depth: OVERHEAD_DEPTH_MAIN
+                    });
+                }
+            }
+        }
+
+        if (longLen >= 100) {
+            const stubCount = Math.min(6, Math.max(1, Math.floor(longLen / 200)));
+            for (let k = 0; k < stubCount; k++) {
+                const s = seedBase + k * 59;
+                if (getHash(s, 31, 100) >= 65) continue;
+
+                const side = getHash(s, 37, 2) === 0 ? -1 : 1;
+                const reach = 32 + getHash(s, 41, 48);
+                const thick = 10 + getHash(s, 47, 10);
+                const pos = ((k + 0.5) / stubCount) * longLen - thick / 2;
+
+                if (isHoriz) {
+                    const sx = Math.max(w.x, Math.min(w.x + w.width - thick, w.x + pos));
+                    const sy = side < 0 ? w.y - reach : w.y + w.height;
+                    overheadItems.push({
+                        x: sx, y: sy, w: thick, h: reach,
+                        depth: OVERHEAD_DEPTH_HIGH
+                    });
+                } else {
+                    const sx = side < 0 ? w.x - reach : w.x + w.width;
+                    const sy = Math.max(w.y, Math.min(w.y + w.height - thick, w.y + pos));
+                    overheadItems.push({
+                        x: sx, y: sy, w: reach, h: thick,
+                        depth: OVERHEAD_DEPTH_HIGH
+                    });
+                }
+            }
+        }
+
+        for (let j = 0; j < highWalls.length; j++) {
+            if (i === j) continue;
+            const o = highWalls[j];
+
+            const gapX = o.x - (w.x + w.width);
+            if (gapX >= 80 && gapX <= 750) {
+                const ovStart = Math.max(w.y, o.y);
+                const ovEnd = Math.min(w.y + w.height, o.y + o.height);
+                const ovLen = ovEnd - ovStart;
+                if (ovLen >= 50) {
+                    const count = Math.min(6, Math.max(1, Math.floor(ovLen / spanStep)));
+                    for (let k = 0; k < count; k++) {
+                        const s = seedBase + j * 53 + k * 97;
+                        const roll = getHash(s, 61, 100);
+                        if (roll < 82) {
+                            const isBridge = roll < 18 && gapX <= 420;
+                            const thick = isBridge
+                                ? 36 + getHash(s, 67, 28)
+                                : 10 + getHash(s, 67, 12);
+                            const segPos = ovStart + ((k + 0.5) / count) * ovLen;
+                            overheadItems.push({
+                                x: w.x + w.width, y: segPos - thick / 2,
+                                w: gapX, h: thick,
+                                depth: OVERHEAD_DEPTH_HIGH
+                            });
+                        }
+                    }
+                }
+            }
+
+            const gapY = o.y - (w.y + w.height);
+            if (gapY >= 80 && gapY <= 750) {
+                const ovStart = Math.max(w.x, o.x);
+                const ovEnd = Math.min(w.x + w.width, o.x + o.width);
+                const ovLen = ovEnd - ovStart;
+                if (ovLen >= 50) {
+                    const count = Math.min(6, Math.max(1, Math.floor(ovLen / spanStep)));
+                    for (let k = 0; k < count; k++) {
+                        const s = seedBase + j * 79 + k * 113;
+                        const roll = getHash(s, 83, 100);
+                        if (roll < 82) {
+                            const isBridge = roll < 18 && gapY <= 420;
+                            const thick = isBridge
+                                ? 36 + getHash(s, 89, 28)
+                                : 10 + getHash(s, 89, 12);
+                            const segPos = ovStart + ((k + 0.5) / count) * ovLen;
+                            overheadItems.push({
+                                x: segPos - thick / 2, y: w.y + w.height,
+                                w: thick, h: gapY,
+                                depth: OVERHEAD_DEPTH_HIGH
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for (const w of walls) {
+        if (w.type === 'metal_bars') {
+            overheadItems.push({
+                x: w.x, y: w.y, w: w.width, h: w.height,
+                depth: OVERHEAD_DEPTH_MAIN
+            });
+        }
+    }
+}
+
+export function drawOverhead(ctx, canvas) {
+    const mapKey = `${state.currentMapName || ''}|${currentMapWidth}x${currentMapHeight}|${walls.length}`;
+    if (cachedOverheadKey !== mapKey) {
+        buildOverheadStructures();
+        cachedOverheadKey = mapKey;
+    }
+    if (overheadItems.length === 0) return;
+
+    const sw = canvas.width;
+    const sh = canvas.height;
+    if (overheadCanvas.width !== sw || overheadCanvas.height !== sh) {
+        overheadCanvas.width = sw;
+        overheadCanvas.height = sh;
+    }
+
+    overheadCtx.imageSmoothingEnabled = false;
+    overheadCtx.globalCompositeOperation = 'source-over';
+    overheadCtx.clearRect(0, 0, sw, sh);
+    overheadCtx.fillStyle = OVERHEAD_COLOR_FILL;
+
+    const halfW = sw / 2;
+    const halfH = sh / 2;
+    const camCX = camera.x + halfW;
+    const camCY = camera.y + halfH;
+
+    for (const item of overheadItems) {
+        const scale = 1 + (item.depth || OVERHEAD_DEPTH_MAIN);
+        const sx1 = Math.round((item.x - camCX) * scale + halfW);
+        const sy1 = Math.round((item.y - camCY) * scale + halfH);
+        const sx2 = Math.round((item.x + item.w - camCX) * scale + halfW);
+        const sy2 = Math.round((item.y + item.h - camCY) * scale + halfH);
+
+        if (sx2 < 0 || sx1 > sw || sy2 < 0 || sy1 > sh) continue;
+        overheadCtx.fillRect(sx1, sy1, sx2 - sx1, sy2 - sy1);
+    }
+
+    if (state.gameStarted && !state.isDead) {
+        const px = Math.round(player.x - camera.x);
+        const py = Math.round(player.y - camera.y);
+        const fadeGrad = overheadCtx.createRadialGradient(
+            px, py, OVERHEAD_FADE_INNER,
+            px, py, OVERHEAD_FADE_OUTER
+        );
+        fadeGrad.addColorStop(0, 'rgba(0, 0, 0, 0.96)');
+        fadeGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.55)');
+        fadeGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+        overheadCtx.globalCompositeOperation = 'destination-out';
+        overheadCtx.fillStyle = fadeGrad;
+        overheadCtx.beginPath();
+        overheadCtx.arc(px, py, OVERHEAD_FADE_OUTER, 0, Math.PI * 2);
+        overheadCtx.fill();
+    }
+
+    ctx.save();
+    ctx.globalAlpha = OVERHEAD_ALPHA;
+    ctx.drawImage(overheadCanvas, Math.round(camera.x), Math.round(camera.y));
+    ctx.restore();
 }

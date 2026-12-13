@@ -6,6 +6,10 @@ const fogCanvas = document.createElement('canvas');
 const fogCtx = fogCanvas.getContext('2d');
 
 const VISION_RADIUS = 1200;
+const SHADOW_PARALLAX_DEPTH = 1;
+const SHADOW_GRAD_START_RATIO = 0.1;
+const SHADOW_GRAD_END_RATIO = 1.0;
+const SHADOW_GRAD_STEPS = 20;
 let lastVisionPolygon = [];
 let lastVisionOrigin = { x: 0, y: 0 };
 
@@ -14,6 +18,11 @@ export function isInVision(x, y) {
     if (Math.hypot(x - lastVisionOrigin.x, y - lastVisionOrigin.y) > VISION_RADIUS) return false;
     return pointInPolygon(x, y, lastVisionPolygon);
 }
+
+export function getVisionPolygon() {
+    return lastVisionPolygon;
+}
+
 export function drawVision(ctx, player, walls, camera, canvas) {
     if (fogCanvas.width !== canvas.width || fogCanvas.height !== canvas.height) {
         fogCanvas.width = canvas.width;
@@ -139,8 +148,42 @@ export function drawVision(ctx, player, walls, camera, canvas) {
 lastVisionPolygon = polygonPoints;
     lastVisionOrigin = { x: player.x, y: player.y };
     fogCtx.globalCompositeOperation = "source-over";
-    fogCtx.fillStyle = "#211919"; 
+    fogCtx.fillStyle = "#060808";
     fogCtx.fillRect(0, 0, canvas.width, canvas.height);
+
+    if (polygonPoints.length >= 3) {
+        const halfW = canvas.width / 2;
+        const halfH = canvas.height / 2;
+        const pts = polygonPoints.map(p => ({
+            dx: (p.x - camera.x) - halfW,
+            dy: (p.y - camera.y) - halfH
+        }));
+
+        const ratioSpan = SHADOW_GRAD_END_RATIO - SHADOW_GRAD_START_RATIO;
+
+        for (let s = SHADOW_GRAD_STEPS - 1; s >= 0; s--) {
+            const t = s / SHADOW_GRAD_STEPS;
+            const ratio = SHADOW_GRAD_START_RATIO + t * ratioSpan;
+            const scale = 1 + SHADOW_PARALLAX_DEPTH * ratio;
+            const eased = t * t;
+
+            const r = Math.round(33 + (6 - 33) * eased);
+            const g = Math.round(25 + (8 - 25) * eased);
+            const b = Math.round(25 + (8 - 25) * eased);
+
+            fogCtx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+            fogCtx.beginPath();
+            fogCtx.moveTo(halfW + pts[0].dx * scale, halfH + pts[0].dy * scale);
+            for (let i = 1; i < pts.length; i++) {
+                fogCtx.lineTo(halfW + pts[i].dx * scale, halfH + pts[i].dy * scale);
+            }
+            fogCtx.closePath();
+            fogCtx.fill();
+        }
+    } else {
+        fogCtx.fillStyle = "#211919";
+        fogCtx.fillRect(0, 0, canvas.width, canvas.height);
+    }
 
     fogCtx.globalCompositeOperation = "destination-out";
 

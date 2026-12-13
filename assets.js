@@ -44,6 +44,12 @@ const imageFiles = {
     wasser_effekt3: 'assets/img/Wasser_Effekt3.png',
 
     bars: 'assets/img/Bars.png',
+    bars_wall: 'assets/img/bars_wall.png',
+    wall_side: 'assets/img/wall_side.png',
+    wall_side1: 'assets/img/wall_side.png',
+    wall_side2: 'assets/img/wall_side2.png',
+    wall_side3: 'assets/img/wall_side3.png',
+    wall_side4: 'assets/img/wall_side4.png',
 
     c4: 'assets/img/C4.png',
     blood1: 'assets/img/Blood1.png',

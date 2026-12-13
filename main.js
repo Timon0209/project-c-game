@@ -3,7 +3,7 @@ import { setupInput, mouse, keyMap, keys, isActionPressed, clearKeys } from './i
 import { updateCamera, camera } from './camera.js';
 import { updatePlayer, player, resetPlayer } from './player.js';
 import { drawPlayer, drawOtherPlayer, drawGrappleRope, drawZipline } from './playerRenderer.js';
-import { drawMap } from './map.js';
+import { drawMap, drawOverhead } from './map.js';
 import { shoot, updateProjectiles, drawProjectiles, reload, cancelReload, getAmmo, getIsReloading, getReloadProgress, resetAmmo, addForeignTracer, getCurrentSpread, hitmarkers, wallHoles, getBarrelPosition, clearProjectiles } from './projectiles.js';
 import { throwGrenade, updateGrenades, drawGrenades, resetGrenades, throwForeignGrenade, explosions, smokeClouds, fireZones } from './grenades.js';
 import { meleeAttack, updateMelee, drawMelee, resetMelee, addForeignSlash, PUNCH_DURATION } from './melee.js';
@@ -15,7 +15,7 @@ import { initUI, setTerminalPrompt, updateTerminalHUD, showDeathScreen } from '.
 import { GAME_CONFIG, WEAPONS } from './config.js';
 import { distToSegment, pointInPolygon } from './utils.js';
 import { MAPS } from './maps.js';
-import { drawWalls, walls, loadMap, currentMapWidth, currentMapHeight, interactables, drawInteractables, damageWall, drawElevations, elevations, hackZones, drawBomb } from './walls.js';
+import { drawWalls, drawParallaxBars, drawParallaxWalls, walls, loadMap, currentMapWidth, currentMapHeight, interactables, drawInteractables, damageWall, drawElevations, elevations, hackZones, drawBomb } from './walls.js';
 import { initAudio, playSound, setCriticalHealthState, startLoopingSound, stopLoopingSound } from './audioEngine.js';
 // Oben in main.js ersetzen:
 import { drawHUD, drawOverlays, drawMinimap } from './hud.js';
@@ -1026,6 +1026,8 @@ function draw() {
     drawGrenades(ctx, true, isOnLowWall); 
     if (state.gameStarted && !state.isDead && !shield.isDeployed) drawShield(ctx); 
 
+    drawParallaxBars(ctx, camera, canvas);
+
     if (state.gameStarted && !state.isDead) {
         let visionObstacles = walls.filter(w => !w.isLow);
         for (const s of smokeClouds) {
@@ -1036,6 +1038,7 @@ function draw() {
             visionObstacles.push({ x: cx - (w*0.15), y: cy - (h*0.4), width: w*0.3, height: h*0.8, isLow: false });
         }
         drawVision(ctx, player, visionObstacles, camera, canvas); 
+        drawParallaxWalls(ctx, camera, canvas, player);
     }
     
     for (const s of smokeClouds) {
@@ -1071,6 +1074,8 @@ function draw() {
         const alpha = h.life / h.maxLife; ctx.strokeStyle = `rgba(253, 26, 0, ${alpha * 0.7})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(h.startX, h.startY); ctx.lineTo(h.endX, h.endY); ctx.stroke();
         ctx.fillStyle = `rgba(253, 26, 0, ${alpha})`; ctx.beginPath(); ctx.arc(h.endX, h.endY, 3, 0, Math.PI * 2); ctx.fill();
     }
+
+    drawOverhead(ctx, canvas);
 
     ctx.restore();
 
