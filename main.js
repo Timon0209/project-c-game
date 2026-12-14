@@ -15,7 +15,7 @@ import { initUI, setTerminalPrompt, updateTerminalHUD, showDeathScreen } from '.
 import { GAME_CONFIG, WEAPONS } from './config.js';
 import { distToSegment, pointInPolygon } from './utils.js';
 import { MAPS } from './maps.js';
-import { drawWalls, drawParallaxBars, drawParallaxWalls, walls, loadMap, currentMapWidth, currentMapHeight, interactables, drawInteractables, damageWall, drawElevations, elevations, hackZones, drawBomb } from './walls.js';
+import { drawWalls, drawParallaxBars, drawParallaxWalls, drawParallaxLowWalls, drawParallaxDoors, walls, loadMap, currentMapWidth, currentMapHeight, interactables, drawInteractables, damageWall, drawElevations, elevations, hackZones, drawBomb } from './walls.js';
 import { initAudio, playSound, setCriticalHealthState, startLoopingSound, stopLoopingSound } from './audioEngine.js';
 // Oben in main.js ersetzen:
 import { drawHUD, drawOverlays, drawMinimap } from './hud.js';
@@ -951,6 +951,7 @@ function draw() {
     }
 
     drawWalls(ctx);
+    drawParallaxLowWalls(ctx, camera, canvas, player);
     drawBomb(ctx);
 
     if (state.roomMode === 'sabotage' && state.match && state.match.isSabotageActive && state.match.activeZoneIndex !== -1) {
@@ -971,11 +972,17 @@ function draw() {
         }
     }
 
+    const doorImg = assets.images.door;
+    const hasDoorAsset = doorImg && doorImg.complete && doorImg.naturalWidth > 0;
     for (const id in state.doors) {
         const d = state.doors[id]; ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.currentAngle);
-        ctx.fillStyle = "#3e2723"; ctx.fillRect(0, -d.thickness / 2, d.width, d.thickness);
-        ctx.strokeStyle = "#1b100e"; ctx.lineWidth = 2; ctx.strokeRect(0, -d.thickness / 2, d.width, d.thickness);
-        ctx.fillStyle = "#bdc3c7"; ctx.beginPath(); ctx.arc(d.width - 15, 0, 4, 0, Math.PI * 2); ctx.fill();
+        if (hasDoorAsset) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.35)"; ctx.fillRect(0, -d.thickness / 2, d.width, d.thickness);
+        } else {
+            ctx.fillStyle = "#3e2723"; ctx.fillRect(0, -d.thickness / 2, d.width, d.thickness);
+            ctx.strokeStyle = "#1b100e"; ctx.lineWidth = 2; ctx.strokeRect(0, -d.thickness / 2, d.width, d.thickness);
+            ctx.fillStyle = "#bdc3c7"; ctx.beginPath(); ctx.arc(d.width - 15, 0, 4, 0, Math.PI * 2); ctx.fill();
+        }
         ctx.restore();
     }
 
@@ -1026,7 +1033,7 @@ function draw() {
     drawGrenades(ctx, true, isOnLowWall); 
     if (state.gameStarted && !state.isDead && !shield.isDeployed) drawShield(ctx); 
 
-    drawParallaxBars(ctx, camera, canvas);
+    drawParallaxBars(ctx, camera, canvas, player);
 
     if (state.gameStarted && !state.isDead) {
         let visionObstacles = walls.filter(w => !w.isLow);
@@ -1039,6 +1046,7 @@ function draw() {
         }
         drawVision(ctx, player, visionObstacles, camera, canvas); 
         drawParallaxWalls(ctx, camera, canvas, player);
+        drawParallaxDoors(ctx, camera, canvas, player);
     }
     
     for (const s of smokeClouds) {

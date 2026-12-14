@@ -466,6 +466,7 @@ export function drawMap(ctx) {
 // --- HOHE PARALLAX-EBENE (DECKEN-SILHOUETTEN) ---
 const overheadCanvas = document.createElement('canvas');
 const overheadCtx = overheadCanvas.getContext('2d');
+const darkenedOverheadCache = new WeakMap();
 let cachedOverheadKey = '';
 let overheadItems = [];
 
@@ -475,6 +476,32 @@ const OVERHEAD_ALPHA = 0.96;
 const OVERHEAD_FADE_INNER = 36;
 const OVERHEAD_FADE_OUTER = 95;
 const OVERHEAD_COLOR_FILL = '#060808';
+const OVERHEAD_ASSET_DARKEN = 0.45;
+const MAX_OVERHEAD_TEX_SIZE = 256;
+const OVERHEAD_GRID_TILE = 44;
+
+function getDarkenedOverheadAsset(key) {
+    const img = assets.images[key];
+    if (!img || !img.complete || img.naturalWidth <= 0) return null;
+
+    let cached = darkenedOverheadCache.get(img);
+    if (cached) return cached;
+
+    const scale = Math.min(1, MAX_OVERHEAD_TEX_SIZE / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const cCtx = c.getContext('2d');
+    cCtx.imageSmoothingEnabled = false;
+    cCtx.drawImage(img, 0, 0, c.width, c.height);
+
+    cCtx.globalCompositeOperation = 'source-atop';
+    cCtx.fillStyle = `rgba(6, 8, 8, ${OVERHEAD_ASSET_DARKEN})`;
+    cCtx.fillRect(0, 0, c.width, c.height);
+
+    darkenedOverheadCache.set(img, c);
+    return c;
+}
 
 function buildOverheadStructures() {
     overheadItems = [];
@@ -482,12 +509,55 @@ function buildOverheadStructures() {
     const mapDef = MAPS[state.currentMapName];
     if (mapDef && Array.isArray(mapDef.overhead)) {
         for (const item of mapDef.overhead) {
-            overheadItems.push({ depth: OVERHEAD_DEPTH_MAIN, ...item });
+            const isCable = item.isCable || item.asset === 'kabel1' || item.asset === 'kabel2';
+            const isGrid = item.tile2d || item.asset === 'gitter1' || item.asset === 'gitter2';
+            overheadItems.push({
+                depth: OVERHEAD_DEPTH_MAIN,
+                horizontal: item.horizontal ?? ((item.w || 0) >= (item.h || 0)),
+                isCable,
+                tile2d: isGrid,
+                layer: item.asset === 'ventilator' ? 4 : (item.asset ? 2 : 3),
+                ...item
+            });
         }
     }
 
     const highWalls = walls.filter(w => !w.isLow && !w.type);
-    const spanStep = 180;
+    const beams = [];
+    const cables = [];
+    const ventilators = [];
+    const spanStep = 190;
+
+    const ccw = (ax, ay, bx, by, cx, cy) => (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
+    const segmentsIntersect = (ax, ay, bx, by, cx, cy, dx, dy) =>
+        ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
+        ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
+
+    const canPlaceCable = (x1, y1, x2, y2) => {
+        for (const cable of cables) {
+            if (Math.hypot(cable.x1 - x1, cable.y1 - y1) < 50 || Math.hypot(cable.x2 - x1, cable.y2 - y1) < 50 ||
+                Math.hypot(cable.x1 - x2, cable.y1 - y2) < 50 || Math.hypot(cable.x2 - x2, cable.y2 - y2) < 50) {
+                return false;
+            }
+            if (segmentsIntersect(x1, y1, x2, y2, cable.x1, cable.y1, cable.x2, cable.y2)) return false;
+        }
+        return true;
+    };
+
+    const addCable = (x1, y1, x2, y2, seed) => {
+        if (!canPlaceCable(x1, y1, x2, y2)) return false;
+        const cable = {
+            isCable: true,
+            x1, y1, x2, y2,
+            thickness: 44 + getHash(seed, 71, 32),
+            flipY: getHash(seed, 73, 2) === 0,
+            asset: getHash(seed, 63, 2) === 0 ? 'kabel1' : 'kabel2',
+            depth: OVERHEAD_DEPTH_HIGH, layer: 1
+        };
+        cables.push(cable);
+        overheadItems.push(cable);
+        return true;
+    };
 
     for (let i = 0; i < highWalls.length; i++) {
         const w = highWalls[i];
@@ -496,19 +566,23 @@ function buildOverheadStructures() {
 
         overheadItems.push({
             x: w.x, y: w.y, w: w.width, h: w.height,
-            depth: OVERHEAD_DEPTH_MAIN
+            depth: OVERHEAD_DEPTH_MAIN, layer: 3
         });
 
         const longLen = isHoriz ? w.width : w.height;
         if (longLen >= 80) {
-            const ledgeCount = Math.min(8, Math.max(1, Math.floor(longLen / 140)));
+            const ledgeCount = Math.min(7, Math.max(1, Math.floor(longLen / 150)));
             for (let k = 0; k < ledgeCount; k++) {
                 const s = seedBase + k * 43;
-                if (getHash(s, 11, 100) >= 85) continue;
+                if (getHash(s, 11, 100) >= 82) continue;
 
                 const side = getHash(s, 17, 2) === 0 ? -1 : 1;
-                const protrude = 10 + getHash(s, 23, 18);
-                const segLen = Math.min(longLen * 0.5, 45 + getHash(s, 29, 85));
+                const asset = getHash(s, 19, 2) === 0 ? 'gitter1' : 'gitter2';
+                const isWidePad = getHash(s, 21, 100) < 35;
+                const protrude = isWidePad
+                    ? 48 + getHash(s, 23, 56)
+                    : 18 + getHash(s, 23, 26);
+                const segLen = Math.min(longLen * 0.55, 60 + getHash(s, 29, 110));
                 const along = ((k + 0.5) / ledgeCount) * longLen - segLen / 2;
 
                 if (isHoriz) {
@@ -516,45 +590,75 @@ function buildOverheadStructures() {
                     const ly = side < 0 ? w.y - protrude : w.y + w.height;
                     overheadItems.push({
                         x: lx, y: ly, w: segLen, h: protrude,
-                        depth: OVERHEAD_DEPTH_MAIN
+                        asset, tile2d: true, depth: OVERHEAD_DEPTH_MAIN, layer: 0
                     });
                 } else {
                     const lx = side < 0 ? w.x - protrude : w.x + w.width;
                     const ly = Math.max(w.y, Math.min(w.y + w.height - segLen, w.y + along));
                     overheadItems.push({
                         x: lx, y: ly, w: protrude, h: segLen,
-                        depth: OVERHEAD_DEPTH_MAIN
+                        asset, tile2d: true, depth: OVERHEAD_DEPTH_MAIN, layer: 0
                     });
                 }
             }
         }
 
         if (longLen >= 100) {
-            const stubCount = Math.min(6, Math.max(1, Math.floor(longLen / 200)));
+            const stubCount = Math.min(5, Math.max(1, Math.floor(longLen / 210)));
             for (let k = 0; k < stubCount; k++) {
                 const s = seedBase + k * 59;
-                if (getHash(s, 31, 100) >= 65) continue;
+                const roll = getHash(s, 31, 100);
+                if (roll >= 58) continue;
 
                 const side = getHash(s, 37, 2) === 0 ? -1 : 1;
-                const reach = 32 + getHash(s, 41, 48);
-                const thick = 10 + getHash(s, 47, 10);
+                const isHeavy = roll < 14;
+                const asset = isHeavy ? 'balken2' : 'balken1';
+                const thick = isHeavy
+                    ? 48 + getHash(s, 47, 18)
+                    : 12 + getHash(s, 47, 24);
+                const reach = isHeavy
+                    ? 55 + getHash(s, 41, 55)
+                    : 32 + getHash(s, 41, 48);
                 const pos = ((k + 0.5) / stubCount) * longLen - thick / 2;
 
-                if (isHoriz) {
-                    const sx = Math.max(w.x, Math.min(w.x + w.width - thick, w.x + pos));
-                    const sy = side < 0 ? w.y - reach : w.y + w.height;
-                    overheadItems.push({
-                        x: sx, y: sy, w: thick, h: reach,
-                        depth: OVERHEAD_DEPTH_HIGH
-                    });
-                } else {
-                    const sx = side < 0 ? w.x - reach : w.x + w.width;
-                    const sy = Math.max(w.y, Math.min(w.y + w.height - thick, w.y + pos));
-                    overheadItems.push({
-                        x: sx, y: sy, w: reach, h: thick,
-                        depth: OVERHEAD_DEPTH_HIGH
-                    });
-                }
+                const beam = isHoriz
+                    ? {
+                        x: Math.max(w.x, Math.min(w.x + w.width - thick, w.x + pos)),
+                        y: side < 0 ? w.y - reach : w.y + w.height,
+                        w: thick, h: reach,
+                        asset, horizontal: false, depth: OVERHEAD_DEPTH_HIGH, layer: 2
+                    }
+                    : {
+                        x: side < 0 ? w.x - reach : w.x + w.width,
+                        y: Math.max(w.y, Math.min(w.y + w.height - thick, w.y + pos)),
+                        w: reach, h: thick,
+                        asset, horizontal: true, depth: OVERHEAD_DEPTH_HIGH, layer: 2
+                    };
+
+                overheadItems.push(beam);
+                beams.push(beam);
+            }
+        }
+
+        if (longLen >= 220 && getHash(seedBase, 51, 100) < 12) {
+            const side = getHash(seedBase, 53, 2) === 0 ? -1 : 1;
+            const size = 115 + getHash(seedBase, 57, 45);
+            const along = size * 0.5 + (getHash(seedBase, 59, 100) / 100) * Math.max(1, longLen - size);
+            const vx = isHoriz
+                ? w.x + along - size / 2
+                : (side < 0 ? w.x - size * 0.55 : w.x + w.width - size * 0.45);
+            const vy = isHoriz
+                ? (side < 0 ? w.y - size * 0.55 : w.y + w.height - size * 0.45)
+                : w.y + along - size / 2;
+            const vcx = vx + size / 2;
+            const vcy = vy + size / 2;
+            const tooClose = ventilators.some(v => Math.hypot(v.cx - vcx, v.cy - vcy) < 450);
+            if (!tooClose) {
+                ventilators.push({ cx: vcx, cy: vcy });
+                overheadItems.push({
+                    x: vx, y: vy, w: size, h: size,
+                    asset: 'ventilator', depth: OVERHEAD_DEPTH_HIGH, layer: 4
+                });
             }
         }
 
@@ -572,17 +676,34 @@ function buildOverheadStructures() {
                     for (let k = 0; k < count; k++) {
                         const s = seedBase + j * 53 + k * 97;
                         const roll = getHash(s, 61, 100);
-                        if (roll < 82) {
-                            const isBridge = roll < 18 && gapX <= 420;
-                            const thick = isBridge
-                                ? 36 + getHash(s, 67, 28)
-                                : 10 + getHash(s, 67, 12);
-                            const segPos = ovStart + ((k + 0.5) / count) * ovLen;
+                        if (roll >= 82) continue;
+
+                        const segPos = ovStart + ((k + 0.5) / count) * ovLen;
+                        if (roll < 20 && gapX <= 520) {
+                            const asset = getHash(s, 63, 2) === 0 ? 'gitter1' : 'gitter2';
+                            const thick = 48 + getHash(s, 67, 64);
                             overheadItems.push({
                                 x: w.x + w.width, y: segPos - thick / 2,
                                 w: gapX, h: thick,
-                                depth: OVERHEAD_DEPTH_HIGH
+                                asset, tile2d: true, depth: OVERHEAD_DEPTH_HIGH, layer: 0
                             });
+                        } else if (roll < 26 && gapX <= 480) {
+                            const y1 = getHash(s, 69, 2) === 0 ? ovStart : ovEnd;
+                            const y2 = getHash(s, 71, 2) === 0 ? ovStart : ovEnd;
+                            addCable(w.x + w.width - 6, y1, o.x + 6, y2, s);
+                        } else {
+                            const isHeavy = roll >= 64;
+                            const asset = isHeavy ? 'balken2' : 'balken1';
+                            const thick = isHeavy
+                                ? 48 + getHash(s, 67, 24)
+                                : 14 + getHash(s, 67, 26);
+                            const beam = {
+                                x: w.x + w.width, y: segPos - thick / 2,
+                                w: gapX, h: thick,
+                                asset, horizontal: true, depth: OVERHEAD_DEPTH_HIGH, layer: 2
+                            };
+                            overheadItems.push(beam);
+                            beams.push(beam);
                         }
                     }
                 }
@@ -598,20 +719,64 @@ function buildOverheadStructures() {
                     for (let k = 0; k < count; k++) {
                         const s = seedBase + j * 79 + k * 113;
                         const roll = getHash(s, 83, 100);
-                        if (roll < 82) {
-                            const isBridge = roll < 18 && gapY <= 420;
-                            const thick = isBridge
-                                ? 36 + getHash(s, 89, 28)
-                                : 10 + getHash(s, 89, 12);
-                            const segPos = ovStart + ((k + 0.5) / count) * ovLen;
+                        if (roll >= 82) continue;
+
+                        const segPos = ovStart + ((k + 0.5) / count) * ovLen;
+                        if (roll < 20 && gapY <= 520) {
+                            const asset = getHash(s, 85, 2) === 0 ? 'gitter1' : 'gitter2';
+                            const thick = 48 + getHash(s, 89, 64);
                             overheadItems.push({
                                 x: segPos - thick / 2, y: w.y + w.height,
                                 w: thick, h: gapY,
-                                depth: OVERHEAD_DEPTH_HIGH
+                                asset, tile2d: true, depth: OVERHEAD_DEPTH_HIGH, layer: 0
                             });
+                        } else if (roll < 26 && gapY <= 480) {
+                            const x1 = getHash(s, 91, 2) === 0 ? ovStart : ovEnd;
+                            const x2 = getHash(s, 93, 2) === 0 ? ovStart : ovEnd;
+                            addCable(x1, w.y + w.height - 6, x2, o.y + 6, s);
+                        } else {
+                            const isHeavy = roll >= 64;
+                            const asset = isHeavy ? 'balken2' : 'balken1';
+                            const thick = isHeavy
+                                ? 48 + getHash(s, 89, 24)
+                                : 14 + getHash(s, 89, 26);
+                            const beam = {
+                                x: segPos - thick / 2, y: w.y + w.height,
+                                w: thick, h: gapY,
+                                asset, horizontal: false, depth: OVERHEAD_DEPTH_HIGH, layer: 2
+                            };
+                            overheadItems.push(beam);
+                            beams.push(beam);
                         }
                     }
                 }
+            }
+        }
+    }
+
+    const getBeamEnds = b => b.horizontal
+        ? [{ x: b.x, y: b.y + b.h * 0.5 }, { x: b.x + b.w, y: b.y + b.h * 0.5 }]
+        : [{ x: b.x + b.w * 0.5, y: b.y }, { x: b.x + b.w * 0.5, y: b.y + b.h }];
+
+    for (let i = 0; i < beams.length; i++) {
+        const endsA = getBeamEnds(beams[i]);
+        let addedForBeam = false;
+
+        for (let j = i + 1; j < beams.length && !addedForBeam; j++) {
+            const s = Math.floor(beams[i].x) * 13 + Math.floor(beams[i].y) * 29 + i * 71 + j * 131;
+            if (getHash(s, 107, 100) >= 14) continue;
+
+            const endsB = getBeamEnds(beams[j]);
+            for (const pA of endsA) {
+                for (const pB of endsB) {
+                    const dist = Math.hypot(pB.x - pA.x, pB.y - pA.y);
+                    if (dist < 120 || dist > 420) continue;
+                    if (addCable(pA.x, pA.y, pB.x, pB.y, s)) {
+                        addedForBeam = true;
+                        break;
+                    }
+                }
+                if (addedForBeam) break;
             }
         }
     }
@@ -620,10 +785,12 @@ function buildOverheadStructures() {
         if (w.type === 'metal_bars') {
             overheadItems.push({
                 x: w.x, y: w.y, w: w.width, h: w.height,
-                depth: OVERHEAD_DEPTH_MAIN
+                depth: OVERHEAD_DEPTH_MAIN, layer: 3
             });
         }
     }
+
+    overheadItems.sort((a, b) => (a.layer || 0) - (b.layer || 0));
 }
 
 export function drawOverhead(ctx, canvas) {
@@ -650,16 +817,126 @@ export function drawOverhead(ctx, canvas) {
     const halfH = sh / 2;
     const camCX = camera.x + halfW;
     const camCY = camera.y + halfH;
+    const pMult = (state.gameStarted && !state.isDead) ? (camera.perspectiveMult ?? 1) : 1;
 
     for (const item of overheadItems) {
-        const scale = 1 + (item.depth || OVERHEAD_DEPTH_MAIN);
+        const scale = 1 + (item.depth || OVERHEAD_DEPTH_MAIN) * pMult;
+
+        if (item.isCable) {
+            const x1 = item.x1 !== undefined ? item.x1 : item.x;
+            const y1 = item.y1 !== undefined ? item.y1 : (item.y + (item.h || 0) * 0.5);
+            const x2 = item.x2 !== undefined ? item.x2 : (item.x + (item.w || 0));
+            const y2 = item.y2 !== undefined ? item.y2 : (item.y + (item.h || 0) * 0.5);
+
+            const sx1 = Math.round((x1 - camCX) * scale + halfW);
+            const sy1 = Math.round((y1 - camCY) * scale + halfH);
+            const sx2 = Math.round((x2 - camCX) * scale + halfW);
+            const sy2 = Math.round((y2 - camCY) * scale + halfH);
+            const len = Math.hypot(sx2 - sx1, sy2 - sy1);
+            if (len < 2) continue;
+
+            const th = Math.max(14, Math.min(len * 0.45, Math.round((item.thickness || 52) * scale)));
+            if (Math.max(sx1, sx2) + th < 0 || Math.min(sx1, sx2) - th > sw ||
+                Math.max(sy1, sy2) + th < 0 || Math.min(sy1, sy2) - th > sh) {
+                continue;
+            }
+
+            const tex = getDarkenedOverheadAsset(item.asset);
+            if (!tex) continue;
+
+            overheadCtx.save();
+            overheadCtx.translate(sx1, sy1);
+            overheadCtx.rotate(Math.atan2(sy2 - sy1, sx2 - sx1));
+            if (item.flipY) overheadCtx.scale(1, -1);
+            overheadCtx.drawImage(tex, 0, -th / 2, len, th);
+            overheadCtx.restore();
+            continue;
+        }
+
         const sx1 = Math.round((item.x - camCX) * scale + halfW);
         const sy1 = Math.round((item.y - camCY) * scale + halfH);
         const sx2 = Math.round((item.x + item.w - camCX) * scale + halfW);
         const sy2 = Math.round((item.y + item.h - camCY) * scale + halfH);
 
         if (sx2 < 0 || sx1 > sw || sy2 < 0 || sy1 > sh) continue;
-        overheadCtx.fillRect(sx1, sy1, sx2 - sx1, sy2 - sy1);
+
+        const rw = sx2 - sx1;
+        const rh = sy2 - sy1;
+        if (rw <= 0 || rh <= 0) continue;
+
+        const tex = item.asset ? getDarkenedOverheadAsset(item.asset) : null;
+        if (!tex) {
+            overheadCtx.fillRect(sx1, sy1, rw, rh);
+            continue;
+        }
+
+        if (item.asset === 'ventilator') {
+            overheadCtx.drawImage(tex, sx1, sy1, rw, rh);
+            continue;
+        }
+
+        if (item.tile2d) {
+            const tileH = Math.max(12, Math.round(OVERHEAD_GRID_TILE * scale));
+            const tileW = Math.max(12, Math.round(tileH * (tex.width / tex.height)));
+            const vx1 = Math.max(0, sx1);
+            const vy1 = Math.max(0, sy1);
+            const vx2 = Math.min(sw, sx2);
+            const vy2 = Math.min(sh, sy2);
+            if (vx2 <= vx1 || vy2 <= vy1) continue;
+
+            const startX = sx1 + Math.floor((vx1 - sx1) / tileW) * tileW;
+            const startY = sy1 + Math.floor((vy1 - sy1) / tileH) * tileH;
+
+            overheadCtx.save();
+            overheadCtx.beginPath();
+            overheadCtx.rect(vx1, vy1, vx2 - vx1, vy2 - vy1);
+            overheadCtx.clip();
+            for (let x = startX; x < vx2; x += tileW) {
+                for (let y = startY; y < vy2; y += tileH) {
+                    overheadCtx.drawImage(tex, x, y, tileW + 1, tileH + 1);
+                }
+            }
+            overheadCtx.restore();
+            continue;
+        }
+
+        const ratio = tex.width / tex.height;
+        if (item.horizontal) {
+            const tileW = Math.max(8, Math.round(rh * ratio));
+            const visStart = Math.max(0, -sx1);
+            const visEnd = Math.min(rw, sw - sx1);
+            let offset = visStart;
+
+            while (offset < visEnd) {
+                const tileOffset = offset % tileW;
+                const drawW = Math.min(tileW - tileOffset, visEnd - offset);
+                if (drawW <= 0.1) break;
+                const srcX = (tileOffset / tileW) * tex.width;
+                const srcW = (drawW / tileW) * tex.width;
+                overheadCtx.drawImage(tex, srcX, 0, srcW, tex.height, sx1 + offset, sy1, drawW + 1, rh);
+                offset += drawW;
+            }
+        } else {
+            const tileLen = Math.max(8, Math.round(rw * ratio));
+            const visStart = Math.max(0, -sy1);
+            const visEnd = Math.min(rh, sh - sy1);
+
+            overheadCtx.save();
+            overheadCtx.translate(sx1 + rw, sy1);
+            overheadCtx.rotate(Math.PI / 2);
+
+            let offset = visStart;
+            while (offset < visEnd) {
+                const tileOffset = offset % tileLen;
+                const drawLen = Math.min(tileLen - tileOffset, visEnd - offset);
+                if (drawLen <= 0.1) break;
+                const srcX = (tileOffset / tileLen) * tex.width;
+                const srcW = (drawLen / tileLen) * tex.width;
+                overheadCtx.drawImage(tex, srcX, 0, srcW, tex.height, offset, 0, drawLen + 1, rw);
+                offset += drawLen;
+            }
+            overheadCtx.restore();
+        }
     }
 
     if (state.gameStarted && !state.isDead) {

@@ -159,12 +159,13 @@ lastVisionPolygon = polygonPoints;
             dy: (p.y - camera.y) - halfH
         }));
 
+        const effectiveDepth = SHADOW_PARALLAX_DEPTH * (camera.perspectiveMult ?? 1);
         const ratioSpan = SHADOW_GRAD_END_RATIO - SHADOW_GRAD_START_RATIO;
 
         for (let s = SHADOW_GRAD_STEPS - 1; s >= 0; s--) {
             const t = s / SHADOW_GRAD_STEPS;
             const ratio = SHADOW_GRAD_START_RATIO + t * ratioSpan;
-            const scale = 1 + SHADOW_PARALLAX_DEPTH * ratio;
+            const scale = 1 + effectiveDepth * ratio;
             const eased = t * t;
 
             const r = Math.round(33 + (6 - 33) * eased);

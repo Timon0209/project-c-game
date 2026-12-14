@@ -1,10 +1,14 @@
-import { mouse, adjustVirtualMouse } from './input.js';
+import { mouse, adjustVirtualMouse, isActionPressed } from './input.js';
 import { WEAPONS } from './config.js';
 
-export let camera = { x: 0, y: 0, shakeIntensity: 0 };
+export let camera = { x: 0, y: 0, shakeIntensity: 0, perspectiveMult: 1 };
 
 let currentPanX = 0;
 let currentPanY = 0;
+let currentSneak = 0;
+
+const JUMP_HEIGHT_RATIO = 0.2;
+const SNEAK_HEIGHT_RATIO = 0.05;
 
 export function triggerShake(intensity) { 
     camera.shakeIntensity = intensity; 
@@ -59,4 +63,9 @@ export function updateCamera(canvas, player) {
         camera.shakeIntensity *= 0.9;
         if (camera.shakeIntensity < 0.5) camera.shakeIntensity = 0;
     }
+
+    const jumpFactor = Math.min(Math.max(player.z || 0, 0), 20) / 20;
+    const targetSneak = (jumpFactor === 0 && (isActionPressed('sneak') || player.isSliding)) ? 1 : 0;
+    currentSneak += (targetSneak - currentSneak) * 0.12;
+    camera.perspectiveMult = 1 / (1 + jumpFactor * JUMP_HEIGHT_RATIO - currentSneak * SNEAK_HEIGHT_RATIO);
 }

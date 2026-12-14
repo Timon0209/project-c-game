@@ -2,7 +2,7 @@
 import { MAPS } from './maps.js';
 import { state } from './state.js'; 
 import { assets } from './assets.js';
-import { getVisionPolygon } from './vision.js';
+import { getVisionPolygon, isInVision } from './vision.js';
 
 const BARS_STRIP_THICKNESS = 12;
 const C4_SCALE = 2;
@@ -16,14 +16,23 @@ const PARALLAX_SLICE_PX = 6;
 const MAX_PARALLAX_TEX_SIZE = 256;
 const PARALLAX_SHADE_START = 0.1;
 const WALL_STRIP_TILES = 12;
+const LOW_WALL_PARALLAX_DEPTH = 0.25;
+const LOW_WALL_TILE_WORLD_LEN = 120;
+const DOOR_PARALLAX_DEPTH = 1;
 
 let cachedBarEdges = null;
 let cachedHighWalls = null;
+let cachedLowWalls = null;
 let shadedBarsCanvas = null;
 let shadedBarsSrc = null;
 let shadedWallStrip = null;
 let shadedWallKey = '';
 let shadedWallTileCount = 1;
+let lowWallStrip = null;
+let lowWallKey = '';
+let lowWallTileCount = 1;
+let shadedDoorCanvas = null;
+let shadedDoorSrc = null;
 
 export const walls = [];
 export const puddles = [];
@@ -95,6 +104,7 @@ export function loadMap(mapName) {
     walls.length = 0; mapData.walls.forEach(w => walls.push({ ...w })); 
     cachedBarEdges = null;
     cachedHighWalls = null;
+    cachedLowWalls = null;
     puddles.length = 0; if (mapData.puddles) puddles.push(...mapData.puddles);
     
     elevations.length = 0; 
@@ -114,7 +124,11 @@ export function damageWall(index, amount) {
     const w = walls[index];
     if (w && w.type === 'window' && !w.isBroken) {
         w.hp -= amount;
-        if (w.hp <= 0) { w.isBroken = true; w.isLow = true; }
+        if (w.hp <= 0) {
+            w.isBroken = true;
+            w.isLow = true;
+            cachedLowWalls = null;
+        }
     }
 }
 
@@ -255,9 +269,14 @@ export function drawWalls(ctx) {
             }
         }
         else if (w.isLow) {
-            ctx.fillStyle = "#3a423f"; ctx.fillRect(w.x, w.y, w.width, w.height);
-            ctx.strokeStyle = "#5a3a29"; ctx.lineWidth = 4; ctx.strokeRect(w.x, w.y, w.width, w.height);
-            ctx.fillStyle = "rgba(90, 58, 41, 0.25)"; ctx.fillRect(w.x + 5, w.y + 5, w.width - 10, w.height - 10);
+            if (getLowWallSideStrip()) {
+                ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+                ctx.fillRect(w.x, w.y, w.width, w.height);
+            } else {
+                ctx.fillStyle = "#3a423f"; ctx.fillRect(w.x, w.y, w.width, w.height);
+                ctx.strokeStyle = "#5a3a29"; ctx.lineWidth = 4; ctx.strokeRect(w.x, w.y, w.width, w.height);
+                ctx.fillStyle = "rgba(90, 58, 41, 0.25)"; ctx.fillRect(w.x + 5, w.y + 5, w.width - 10, w.height - 10);
+            }
         } else {
             ctx.fillStyle = "#1a1f1d"; ctx.fillRect(w.x, w.y, w.width, w.height);
             ctx.strokeStyle = "#28302d"; ctx.lineWidth = 3; ctx.strokeRect(w.x, w.y, w.width, w.height);
@@ -586,7 +605,11 @@ function drawProjectedEdge(ctx, img, edge, camCX, camCY, camLeft, camRight, camT
     }
 }
 
-export function drawParallaxBars(ctx, camera, canvas) {
+function getPerspectiveDepth(baseDepth, camera) {
+    return baseDepth * (camera?.perspectiveMult ?? 1);
+}
+
+export function drawParallaxBars(ctx, camera, canvas, player) {
     const img = getShadedBarsImage();
     if (!img) return;
 
@@ -599,7 +622,8 @@ export function drawParallaxBars(ctx, camera, canvas) {
     const camBottom = camera.y + canvas.height;
     const camCX = camLeft + canvas.width / 2;
     const camCY = camTop + canvas.height / 2;
-    const maxScale = 1 + BARS_PARALLAX_DEPTH;
+    const depth = getPerspectiveDepth(BARS_PARALLAX_DEPTH, camera);
+    const maxScale = 1 + depth;
 
     const visibleEdges = [];
     for (const e of cachedBarEdges) {
@@ -628,7 +652,7 @@ export function drawParallaxBars(ctx, camera, canvas) {
     visibleEdges.sort((a, b) => b.distSq - a.distSq);
 
     for (const { edge } of visibleEdges) {
-        drawProjectedEdge(ctx, img, edge, camCX, camCY, camLeft, camRight, camTop, camBottom, BARS_PARALLAX_DEPTH, BARS_TILE_WORLD_LEN, 0);
+        drawProjectedEdge(ctx, img, edge, camCX, camCY, camLeft, camRight, camTop, camBottom, depth, BARS_TILE_WORLD_LEN, 0);
     }
 }
 
@@ -648,7 +672,8 @@ export function drawParallaxWalls(ctx, camera, canvas, player) {
     const camBottom = camera.y + canvas.height;
     const camCX = camLeft + canvas.width / 2;
     const camCY = camTop + canvas.height / 2;
-    const maxScale = 1 + WALL_PARALLAX_DEPTH;
+    const depth = getPerspectiveDepth(WALL_PARALLAX_DEPTH, camera);
+    const maxScale = 1 + depth;
     const stripWorldLen = WALL_TILE_WORLD_LEN * shadedWallTileCount;
     const tol = 1.5;
 
@@ -729,6 +754,335 @@ export function drawParallaxWalls(ctx, camera, canvas, player) {
     for (const edge of visibleEdges) {
         const worldOffset = (edge.start - edge.origin) + (edge.seedOffset || 0);
         const tilePhase = ((worldOffset % stripWorldLen) + stripWorldLen) % stripWorldLen;
-        drawProjectedEdge(ctx, img, edge, camCX, camCY, camLeft, camRight, camTop, camBottom, WALL_PARALLAX_DEPTH, stripWorldLen, tilePhase);
+        drawProjectedEdge(ctx, img, edge, camCX, camCY, camLeft, camRight, camTop, camBottom, depth, stripWorldLen, tilePhase);
     }
 }
+
+function getLowWallSideVariants() {
+    const list = [];
+    for (let i = 1; i <= 8; i++) {
+        const img = assets.images[`low_wall_side${i}`];
+        if (img && img.complete && img.naturalWidth > 0) list.push(img);
+    }
+    if (list.length === 0) {
+        const single = assets.images.low_wall_side;
+        if (single && single.complete && single.naturalWidth > 0) list.push(single);
+    }
+    return list;
+}
+
+function getLowWallSideStrip() {
+    const variants = getLowWallSideVariants();
+    if (variants.length === 0) return null;
+
+    const key = variants.map(v => `${v.src}|${v.naturalWidth}x${v.naturalHeight}`).join(';');
+    if (lowWallStrip && lowWallKey === key) return lowWallStrip;
+
+    const rawW = variants[0].naturalWidth;
+    const rawH = variants[0].naturalHeight;
+    const scale = Math.min(1, MAX_PARALLAX_TEX_SIZE / Math.max(rawW, rawH));
+    const w = Math.max(1, Math.round(rawW * scale));
+    const h = Math.max(1, Math.round(rawH * scale));
+    const tileCount = variants.length > 1 ? WALL_STRIP_TILES : 1;
+
+    const c = document.createElement('canvas');
+    c.width = w * tileCount;
+    c.height = h;
+    const cCtx = c.getContext('2d');
+    cCtx.imageSmoothingEnabled = false;
+
+    if (variants.length === 1) {
+        cCtx.drawImage(variants[0], 0, 0, w, h);
+    } else {
+        const p0Threshold = Math.min(65, Math.round(100 / variants.length) + 15);
+        const order = [];
+        for (let k = 0; k < tileCount; k++) {
+            const roll = Math.abs(Math.imul(k + 1, 2654435761) ^ Math.imul(k + 7, 1597334677)) % 100;
+            if (roll < p0Threshold) {
+                order.push(0);
+            } else {
+                const sub = Math.abs(Math.imul(k + 13, 374761393)) % (variants.length - 1);
+                order.push(1 + sub);
+            }
+        }
+
+        for (let k = 0; k < tileCount; k++) {
+            cCtx.drawImage(variants[order[k]], k * w, 0, w, h);
+        }
+
+        const blendW = Math.round(w * 0.65);
+        const bandH = Math.max(1, Math.round(h / 32));
+        const alphaSteps = 10;
+
+        for (let k = 0; k < tileCount; k++) {
+            const idxCurr = order[k];
+            const idxNext = order[(k + 1) % tileCount];
+            if (idxCurr === idxNext) continue;
+
+            const imgNext = variants[idxNext];
+            const seamX = (k + 1) * w;
+
+            for (let y = 0; y < h; y += bandH) {
+                const jitter = ((Math.abs(Math.imul(y + 1, 668265263) ^ Math.imul(k + 3, 374761393)) % 100) / 100 - 0.5) * 0.22;
+                const wave = 0.5
+                    + 0.24 * Math.sin(y * 0.09 + k * 2.1)
+                    + 0.16 * Math.sin(y * 0.23 + k * 4.7)
+                    + jitter;
+
+                const rowMaxDist = Math.max(6, Math.min(w - 2, Math.round(blendW * Math.max(0.18, wave))));
+                const stepW = rowMaxDist / alphaSteps;
+                const srcY = (y / h) * rawH;
+                const srcBandH = (bandH / h) * rawH;
+
+                for (let st = 0; st < alphaSteps; st++) {
+                    const d0 = st * stepW;
+                    const dstX = seamX - d0 - stepW;
+                    const srcTileX = w - d0 - stepW;
+                    if (srcTileX < 0 || dstX < 0) continue;
+
+                    const progress = (st + 0.5) / alphaSteps;
+                    cCtx.globalAlpha = 0.5 + 0.5 * Math.cos(Math.PI * progress);
+                    cCtx.drawImage(
+                        imgNext,
+                        (srcTileX / w) * rawW, srcY, (stepW / w) * rawW, srcBandH,
+                        dstX, y, stepW + 0.6, bandH
+                    );
+                }
+            }
+        }
+        cCtx.globalAlpha = 1;
+    }
+
+    lowWallStrip = c;
+    lowWallKey = key;
+    lowWallTileCount = tileCount;
+    return c;
+}
+
+export function drawParallaxLowWalls(ctx, camera, canvas, player) {
+    const img = getLowWallSideStrip();
+    if (!img) return;
+
+    if (!cachedLowWalls) cachedLowWalls = walls.filter(w => w.isLow && !w.type);
+    if (cachedLowWalls.length === 0) return;
+
+    const camLeft = camera.x;
+    const camRight = camera.x + canvas.width;
+    const camTop = camera.y;
+    const camBottom = camera.y + canvas.height;
+    const camCX = camLeft + canvas.width / 2;
+    const camCY = camTop + canvas.height / 2;
+    const depth = getPerspectiveDepth(LOW_WALL_PARALLAX_DEPTH, camera);
+    const maxScale = 1 + depth;
+    const stripWorldLen = LOW_WALL_TILE_WORLD_LEN * lowWallTileCount;
+
+    const visibleWalls = [];
+    const visibleEdges = [];
+
+    for (const w of cachedLowWalls) {
+        const x2 = w.x + w.width;
+        const y2 = w.y + w.height;
+        const tx1 = camCX + (w.x - camCX) * maxScale;
+        const ty1 = camCY + (w.y - camCY) * maxScale;
+        const tx2 = camCX + (x2 - camCX) * maxScale;
+        const ty2 = camCY + (y2 - camCY) * maxScale;
+
+        if (Math.max(x2, tx2) < camLeft || Math.min(w.x, tx1) > camRight ||
+            Math.max(y2, ty2) < camTop || Math.min(w.y, ty1) > camBottom) {
+            continue;
+        }
+
+        visibleWalls.push({ tx1: Math.round(tx1), ty1: Math.round(ty1), tx2: Math.round(tx2), ty2: Math.round(ty2) });
+
+        const midX = w.x + w.width * 0.5;
+        const midY = w.y + w.height * 0.5;
+        const seedOffset = Math.abs(Math.imul(Math.floor(w.x), 374761393) ^ Math.imul(Math.floor(w.y), 668265263)) % stripWorldLen;
+
+        if (camCY < w.y && !isBarEdgeBlocked(w, midX, w.y - 2)) {
+            const nx = Math.max(w.x, Math.min(camCX, x2));
+            visibleEdges.push({ horizontal: true, pos: w.y, start: w.x, end: x2, seedOffset, distSq: (nx - camCX) ** 2 + (w.y - camCY) ** 2 });
+        } else if (camCY > y2 && !isBarEdgeBlocked(w, midX, y2 + 2)) {
+            const nx = Math.max(w.x, Math.min(camCX, x2));
+            visibleEdges.push({ horizontal: true, pos: y2, start: w.x, end: x2, seedOffset, distSq: (nx - camCX) ** 2 + (y2 - camCY) ** 2 });
+        }
+
+        if (camCX < w.x && !isBarEdgeBlocked(w, w.x - 2, midY)) {
+            const ny = Math.max(w.y, Math.min(camCY, y2));
+            visibleEdges.push({ horizontal: false, pos: w.x, start: w.y, end: y2, seedOffset, distSq: (w.x - camCX) ** 2 + (ny - camCY) ** 2 });
+        } else if (camCX > x2 && !isBarEdgeBlocked(w, x2 + 2, midY)) {
+            const ny = Math.max(w.y, Math.min(camCY, y2));
+            visibleEdges.push({ horizontal: false, pos: x2, start: w.y, end: y2, seedOffset, distSq: (x2 - camCX) ** 2 + (ny - camCY) ** 2 });
+        }
+    }
+
+    visibleEdges.sort((a, b) => b.distSq - a.distSq);
+    for (const edge of visibleEdges) {
+        drawProjectedEdge(ctx, img, edge, camCX, camCY, camLeft, camRight, camTop, camBottom, depth, stripWorldLen, edge.seedOffset);
+    }
+
+    const topImg = assets.images.low_wall_top;
+    const hasTopImg = topImg && topImg.complete && topImg.naturalWidth > 0;
+    const topTileSize = hasTopImg ? Math.round(LOW_WALL_TILE_WORLD_LEN * maxScale) : 0;
+
+    for (const vw of visibleWalls) {
+        const tw = vw.tx2 - vw.tx1;
+        const th = vw.ty2 - vw.ty1;
+        if (tw <= 0 || th <= 0) continue;
+
+        if (hasTopImg) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(vw.tx1, vw.ty1, tw, th);
+            ctx.clip();
+            for (let x = vw.tx1; x < vw.tx2; x += topTileSize) {
+                for (let y = vw.ty1; y < vw.ty2; y += topTileSize) {
+                    ctx.drawImage(topImg, x, y, topTileSize + 1, topTileSize + 1);
+                }
+            }
+            ctx.restore();
+            ctx.strokeStyle = "#1a1f1d";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(vw.tx1, vw.ty1, tw, th);
+        } else {
+            ctx.fillStyle = "#3a423f";
+            ctx.fillRect(vw.tx1, vw.ty1, tw, th);
+            ctx.strokeStyle = "#5a3a29";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(vw.tx1, vw.ty1, tw, th);
+            if (tw > 10 && th > 10) {
+                ctx.fillStyle = "rgba(90, 58, 41, 0.25)";
+                ctx.fillRect(vw.tx1 + 5, vw.ty1 + 5, tw - 10, th - 10);
+            }
+        }
+    }
+}
+
+function getShadedDoorImage() {
+        const img = assets.images.door;
+        if (!img || !img.complete || img.naturalWidth <= 0) return null;
+        if (shadedDoorCanvas && shadedDoorSrc === img) return shadedDoorCanvas;
+
+        const scale = Math.min(1, MAX_PARALLAX_TEX_SIZE / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const cCtx = c.getContext('2d');
+        cCtx.imageSmoothingEnabled = false;
+        cCtx.drawImage(img, 0, 0, c.width, c.height);
+        applyFoWShade(cCtx, c.width, c.height);
+
+        shadedDoorCanvas = c;
+        shadedDoorSrc = img;
+        return c;
+    }
+
+export function drawParallaxDoors(ctx, camera, canvas, player) {
+        const img = getShadedDoorImage();
+        if (!img || !state.doors) return;
+
+        const camLeft = camera.x;
+        const camRight = camera.x + canvas.width;
+        const camTop = camera.y;
+        const camBottom = camera.y + canvas.height;
+        const camCX = camLeft + canvas.width / 2;
+        const camCY = camTop + canvas.height / 2;
+        const depth = getPerspectiveDepth(DOOR_PARALLAX_DEPTH, camera);
+        const maxScale = 1 + depth;
+        const imgW = img.width;
+        const imgH = img.height;
+        const visibleDoors = [];
+
+        for (const id in state.doors) {
+            const d = state.doors[id];
+            if (d.currentAngle === undefined) continue;
+
+            const ux = Math.cos(d.currentAngle);
+            const uy = Math.sin(d.currentAngle);
+            const nx = -uy;
+            const ny = ux;
+            const ht = (d.thickness || 15) * 0.5;
+            const mx = d.x + ux * (d.width * 0.5);
+            const my = d.y + uy * (d.width * 0.5);
+
+            const camDot = (camCX - mx) * nx + (camCY - my) * ny;
+            const side = camDot >= 0 ? 1 : -1;
+            const outNx = nx * side;
+            const outNy = ny * side;
+            const ax = d.x + outNx * ht;
+            const ay = d.y + outNy * ht;
+
+            const bx = ax + ux * d.width;
+            const by = ay + uy * d.width;
+            const pax = camCX + (ax - camCX) * maxScale;
+            const pay = camCY + (ay - camCY) * maxScale;
+            const pbx = camCX + (bx - camCX) * maxScale;
+            const pby = camCY + (by - camCY) * maxScale;
+            if (Math.max(ax, bx, pax, pbx) < camLeft || Math.min(ax, bx, pax, pbx) > camRight ||
+                Math.max(ay, by, pay, pby) < camTop || Math.min(ay, by, pay, pby) > camBottom) {
+                continue;
+            }
+
+            const nearPlayer = player && Math.hypot(player.x - mx, player.y - my) < 150;
+            const inSight = nearPlayer ||
+                isInVision(ax + ux * (d.width * 0.1) + outNx * 6, ay + uy * (d.width * 0.1) + outNy * 6) ||
+                isInVision(ax + ux * (d.width * 0.5) + outNx * 6, ay + uy * (d.width * 0.5) + outNy * 6) ||
+                isInVision(ax + ux * (d.width * 0.9) + outNx * 6, ay + uy * (d.width * 0.9) + outNy * 6);
+            if (!inSight) continue;
+
+            const distSq = (mx - camCX) * (mx - camCX) + (my - camCY) * (my - camCY);
+            visibleDoors.push({ d, ux, uy, nx, ny, ht, ax, ay, distSq });
+        }
+
+        if (visibleDoors.length === 0) return;
+        visibleDoors.sort((a, b) => b.distSq - a.distSq);
+
+        for (const item of visibleDoors) {
+            const { d, ux, uy, nx, ny, ht, ax, ay } = item;
+            const localStartX = (ax - camCX) * ux + (ay - camCY) * uy;
+            const localY = (ax - camCX) * nx + (ay - camCY) * ny;
+            const centerLocalY = (d.x - camCX) * nx + (d.y - camCY) * ny;
+            const totalDepthPx = Math.abs(localY) * depth;
+            const slices = Math.max(PARALLAX_MIN_SLICES, Math.min(PARALLAX_MAX_SLICES, Math.ceil(totalDepthPx / PARALLAX_SLICE_PX)));
+            const flipY = localY > 0;
+
+            ctx.save();
+            ctx.translate(camCX, camCY);
+            ctx.rotate(d.currentAngle);
+
+            if (totalDepthPx >= 0.5) {
+                ctx.save();
+                if (flipY) ctx.scale(1, -1);
+
+                for (let s = 0; s < slices; s++) {
+                    const t0 = s / slices;
+                    const t1 = (s + 1) / slices;
+                    const tm = (t0 + t1) * 0.5;
+                    const scale0 = 1 + depth * t0;
+                    const scale1 = 1 + depth * t1;
+                    const scaleM = 1 + depth * tm;
+                    const py0 = localY * scale0;
+                    const py1 = localY * scale1;
+                    const sliceH = Math.abs(py1 - py0);
+                    if (sliceH < 0.25) continue;
+
+                    const sy = (1 - t1) * imgH;
+                    const sh = (t1 - t0) * imgH;
+                    const drawX = localStartX * scaleM;
+                    const drawW = d.width * scaleM;
+                    const drawY = flipY ? -py1 : py1;
+
+                    ctx.drawImage(img, 0, sy, imgW, sh, Math.floor(drawX), drawY, Math.ceil(drawW) + 1, Math.ceil(sliceH) + 1);
+                }
+                ctx.restore();
+            }
+
+            ctx.fillStyle = '#060808';
+            ctx.fillRect(
+                Math.floor(localStartX * maxScale),
+                Math.floor((centerLocalY - ht) * maxScale),
+                Math.ceil(d.width * maxScale) + 1,
+                Math.ceil((ht * 2) * maxScale) + 1
+            );
+            ctx.restore();
+        }
+    }
